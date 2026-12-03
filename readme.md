@@ -51,28 +51,39 @@ A few fixes came along with the redesign:
 <table>
   <tr>
     <td width="50%"><img src="assets/screenshots/browse.png" alt="Browse: every destination in one list, with its shortcut on the right"></td>
-    <td width="50%"><img src="assets/screenshots/search.png" alt="Search: the query, the search type, filters, and ten results"></td>
+    <td width="50%"><img src="assets/screenshots/search.png" alt="Search: the query, the search type, filters, and ten results with the selected one highlighted"></td>
   </tr>
   <tr>
     <td align="center"><b>Browse</b><br>Everywhere you can go, with the key that jumps straight there.</td>
     <td align="center"><b>Search</b><br>Songs, albums, artists and playlists, with filters.</td>
   </tr>
   <tr>
-    <td><img src="assets/screenshots/settings.png" alt="Settings: one setting per line with the selected one highlighted"></td>
-    <td><img src="assets/screenshots/keys.png" alt="Keys: a scrollable list of every shortcut, grouped by purpose"></td>
+    <td><img src="assets/screenshots/stats.png" alt="Stats: headline numbers, top tracks and top artists with bars, and a column chart of the last 14 days"></td>
+    <td><img src="assets/screenshots/radio.png" alt="Radio: local stations and stations by country in one scrolling list"></td>
   </tr>
   <tr>
-    <td align="center"><b>Settings</b><br>One line per setting, all 35 reachable.</td>
+    <td align="center"><b>Stats</b><br>What you played, who you played most, and when.</td>
+    <td align="center"><b>Radio</b><br>Internet radio by country, with search and favorites.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/history.png" alt="History: recently played tracks with the time each one started"></td>
+    <td><img src="assets/screenshots/settings.png" alt="Settings: one setting per line with the selected one highlighted"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>History</b><br>Everything you played; <code>Tab</code> flips to the queue.</td>
+    <td align="center"><b>Settings</b><br>One line per setting, all 36 reachable.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/keys.png" alt="Keys: a scrollable list of every shortcut, grouped by purpose"></td>
+    <td><img src="assets/screenshots/compact.png" alt="The queue in an 80 by 24 terminal: the spectrum is hidden and everything still fits"></td>
+  </tr>
+  <tr>
     <td align="center"><b>Keys</b><br>Every shortcut in one scrollable list.</td>
+    <td align="center"><b>Small terminals</b><br>At 80×24 the spectrum steps aside and the list takes the space.</td>
   </tr>
 </table>
 
-<p align="center">
-  <img src="assets/screenshots/compact.png" alt="The queue in an 80 by 24 terminal: the spectrum is hidden and everything still fits" width="560"><br>
-  <b>Small terminals</b><br>At 80×24 the spectrum steps aside and the list takes the space.
-</p>
-
-<sub>The screenshots are rendered from real terminal captures of the running app, shown in Tokyo Night colours. The session was kept silent, so the spectrum in them is fed by a test signal rather than the listed track.</sub>
+<sub>The screenshots are rendered from real terminal captures of the running app, shown in Tokyo Night colours. The queue, favorites and listening history in them are demo data, and the session was kept silent, so the spectrum is fed by a test signal rather than the listed track.</sub>
 
 Colours come from your terminal's own palette, so the player matches whatever theme you use. The four built-in themes (Settings → Theme) pick different palette slots.
 
