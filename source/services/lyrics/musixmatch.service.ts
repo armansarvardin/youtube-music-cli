@@ -21,6 +21,8 @@ const TOKEN_TTL_MS = 10 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
 const CAPTCHA_RETRY_DELAY_MS = 3_000;
 const MAX_TOKEN_ATTEMPTS = 4;
+// How long to leave Musixmatch alone after it hands out a placeholder token.
+const PLACEHOLDER_RETRY_MS = 6 * 60 * 60 * 1000;
 
 export interface MusixmatchTokenData {
   usertoken: string;
@@ -59,6 +61,15 @@ const sleep = async (ms: number): Promise<void> => {
     setTimeout(resolve, ms);
   });
 };
+
+/**
+ * Musixmatch gives clients it does not serve a token made of zeros. Searches
+ * with it return the same unrelated tracks whatever was asked, so asking is a
+ * second or two wasted on every lookup.
+ */
+export function isPlaceholderMusixmatchToken(usertoken: string): boolean {
+  return /^0+$/.test(usertoken);
+}
 
 function isCaptchaResponse(data: unknown): boolean {
   const header = (
@@ -252,7 +263,7 @@ class MusixmatchService {
     durationSeconds?: number,
   ): Promise<RichsyncLine[] | null> {
     const token = await this.getToken();
-    if (!token) return null;
+    if (!token || isPlaceholderMusixmatchToken(token.usertoken)) return null;
 
     const search = await this.searchTrack(
       trackName,
@@ -411,10 +422,20 @@ class MusixmatchService {
         return null;
       }
 
+      // A placeholder is kept too, and for longer: it is what stops the next
+      // lookups from asking again.
+      const placeholder = isPlaceholderMusixmatchToken(usertoken);
+      if (placeholder) {
+        logger.warn(
+          "Musixmatch",
+          "Got a placeholder token; word sync is unavailable for now",
+        );
+      }
       const token: MusixmatchTokenData = {
         usertoken,
         cookies: cookies ?? null,
-        expiresAt: Date.now() + TOKEN_TTL_MS,
+        expiresAt:
+          Date.now() + (placeholder ? PLACEHOLDER_RETRY_MS : TOKEN_TTL_MS),
       };
       this.persistToken(token);
       return token;

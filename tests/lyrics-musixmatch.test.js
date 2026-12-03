@@ -430,6 +430,85 @@ test(
   { timeout: 60_000 },
 );
 
+test("lyrics: a placeholder Musixmatch token is not searched with", async () => {
+  const { resetMusixmatchServiceForTests, isPlaceholderMusixmatchToken } =
+    await import("../source/services/lyrics/musixmatch.service.ts");
+
+  const placeholder = "0".repeat(56);
+  expect(isPlaceholderMusixmatchToken(placeholder)).toBe(true);
+  expect(isPlaceholderMusixmatchToken("00a1b2")).toBe(false);
+  expect(isPlaceholderMusixmatchToken("")).toBe(false);
+
+  const tempDir = makeTempDir();
+  const tokenFile = path.join(tempDir, "musixmatch-token.json");
+
+  const requested = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = toUrl(input);
+    requested.push(url.pathname.split("/").pop());
+
+    if (isMusixmatchEndpoint(url, "token.get")) {
+      return new Response(
+        JSON.stringify({
+          message: {
+            header: { status_code: 200 },
+            body: { user_token: placeholder },
+          },
+        }),
+        { status: 200 },
+      );
+    }
+
+    // A search that would match, to show it is never asked.
+    return new Response(
+      JSON.stringify({
+        message: {
+          body: {
+            track_list: [
+              {
+                track: {
+                  track_id: 1,
+                  commontrack_id: 1,
+                  track_name: "Test Song",
+                  artist_name: "Tester",
+                  has_richsync: true,
+                },
+              },
+            ],
+          },
+        },
+      }),
+      { status: 200 },
+    );
+  };
+  __fileTeardowns.push(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const service = resetMusixmatchServiceForTests(tokenFile);
+  expect(await service.getRichSync("Test Song", "Tester", 120)).toBeNull();
+  expect(requested).toEqual(["token.get"]);
+
+  // Neither the next lookup nor a restart asks again.
+  expect(await service.getRichSync("Other Song", "Tester", 90)).toBeNull();
+  const restarted = resetMusixmatchServiceForTests(tokenFile);
+  expect(await restarted.getRichSync("Test Song", "Tester", 120)).toBeNull();
+  expect(requested).toEqual(["token.get"]);
+
+  // The pause is hours long, and the token is asked for again once it is over.
+  const persisted = JSON.parse(readFileSync(tokenFile, "utf8"));
+  expect(persisted.expiresAt - Date.now()).toBeGreaterThan(60 * 60 * 1000);
+  writeFileSync(
+    tokenFile,
+    JSON.stringify({ ...persisted, expiresAt: Date.now() - 1 }),
+    "utf8",
+  );
+  const later = resetMusixmatchServiceForTests(tokenFile);
+  expect(await later.getRichSync("Test Song", "Tester", 120)).toBeNull();
+  expect(requested).toEqual(["token.get", "token.get"]);
+});
+
 test("lyrics: getLyrics falls back to LRCLIB when richsync unavailable", async () => {
   const lyricsModule =
     await import("../source/services/lyrics/lyrics.service.ts");
