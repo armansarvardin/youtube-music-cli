@@ -264,6 +264,45 @@ describe("lyrics view", () => {
     unmount();
   });
 
+  test("looks lyrics up with the track's own length, not the player's", async () => {
+    // Right after a track change the player still reports the previous
+    // track's duration; a lookup with it finds nothing.
+    const requested: Array<number | undefined> = [];
+    lyricsService.getLyrics = async (_title, _artist, duration) => {
+      requested.push(duration);
+      return null;
+    };
+
+    function StaleDuration() {
+      const { dispatch } = usePlayerStore();
+      useEffect(() => {
+        dispatch({ category: "SET_DURATION", duration: 369 });
+      }, [dispatch]);
+      return null;
+    }
+
+    const { lastFrame, unmount } = render(
+      <Providers>
+        <StaleDuration />
+        <LoadTrack progress={0} />
+        <Box
+          flexDirection="column"
+          height={9}
+        >
+          <ViewportProvider value={{ columns: 60, rows: 9 }}>
+            <LyricsLayout />
+          </ViewportProvider>
+        </Box>
+      </Providers>,
+    );
+
+    await waitForFrame(lastFrame, "No lyrics found");
+    await settle();
+    expect(requested.length).toBeGreaterThan(0);
+    expect(requested.every(duration => duration === TRACK.duration)).toBe(true);
+    unmount();
+  });
+
   test("says so when the track has no lyrics", async () => {
     stubLyrics(null);
 

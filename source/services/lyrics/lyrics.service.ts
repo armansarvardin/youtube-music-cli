@@ -23,6 +23,20 @@ export interface Lyrics {
 const LRCLIB_BASE = "https://lrclib.net/api";
 const LOOKUP_TIMEOUT_MS = 20_000;
 const LRCLIB_TIMEOUT_MS = 10_000;
+/**
+ * How far a recording's length may be from the playing track's before its
+ * line timings stop being trusted (a different cut, or a video with an intro).
+ */
+const SYNC_TOLERANCE_SECONDS = 3;
+
+/** One recording of a song as LRCLIB returns it. */
+export type LrclibRecord = {
+  trackName?: string | null;
+  artistName?: string | null;
+  duration?: number | null;
+  plainLyrics?: string | null;
+  syncedLyrics?: string | null;
+};
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -65,6 +79,133 @@ export function cleanTrackName(title: string, artist = ""): string {
   return cleaned.trim() || title;
 }
 
+/** Parse LRC format into timed lines. */
+export function parseLrc(lrc: string): LyricLine[] {
+  const lines: LyricLine[] = [];
+  const lineRegex = /\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)/;
+
+  for (const rawLine of lrc.split("\n")) {
+    const match = lineRegex.exec(rawLine.trim());
+    if (match) {
+      const minutes = Number.parseInt(match[1]!, 10);
+      const seconds = Number.parseInt(match[2]!, 10);
+      const centiseconds = Number.parseInt(match[3]!.padEnd(3, "0"), 10);
+      const time = minutes * 60 + seconds + centiseconds / 1000;
+      const text = match[4]!.trim();
+      lines.push({ time, text });
+    }
+  }
+
+  return lines.sort((a, b) => a.time - b.time);
+}
+
+/** "Get Lucky (feat. Pharrell Williams)" -> "Get Lucky". */
+export function stripTitleExtras(title: string): string {
+  const stripped = title
+    .replace(/[([][^()[\]]*[)\]]/g, " ")
+    .replace(/\s[-–—]\s.*\b(remaster(ed)?|version|edit|mix|live)\b.*$/i, " ")
+    .replace(/\b(feat|ft|featuring)\b\.?\s.*$/i, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return stripped || title.trim();
+}
+
+function normalizeName(value: string): string {
+  return stripTitleExtras(value)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** Same title, or one is the other plus more words ("Kids" / "Kids Live"). */
+function sameTitle(a: string, b: string): boolean {
+  const left = normalizeName(a);
+  const right = normalizeName(b);
+  if (!left || !right) {
+    return false;
+  }
+  return (
+    left === right ||
+    left.startsWith(`${right} `) ||
+    right.startsWith(`${left} `)
+  );
+}
+
+/** Same artist, or one credit contains the other ("Daft Punk, Pharrell"). */
+function sameArtist(a: string, b: string): boolean {
+  const left = ` ${normalizeName(a)} `;
+  const right = ` ${normalizeName(b)} `;
+  if (left.trim() === "" || right.trim() === "") {
+    return false;
+  }
+  return left.includes(right) || right.includes(left);
+}
+
+/**
+ * Choose lyrics from LRCLIB's recordings of a song. The exact-match endpoint
+ * returns a single recording, which is sometimes a one-line stub; searching
+ * and ranking finds the fullest one that fits the playing track.
+ *
+ * Timed lyrics are only used from a recording about as long as the track.
+ * When every recording is a different length, the text is still shown,
+ * without timing, rather than highlighting the wrong line.
+ */
+export function pickLrclibLyrics(
+  records: readonly LrclibRecord[],
+  wanted: { trackName: string; artistName: string; duration?: number },
+): Lyrics | null {
+  const candidates = records
+    .filter(
+      record =>
+        sameTitle(record.trackName ?? "", wanted.trackName) &&
+        (!wanted.artistName ||
+          sameArtist(record.artistName ?? "", wanted.artistName)),
+    )
+    .map((record, order) => {
+      const synced = record.syncedLyrics ? parseLrc(record.syncedLyrics) : [];
+      const plain = record.plainLyrics?.trim()
+        ? record.plainLyrics
+        : synced.map(line => line.text).join("\n");
+      const offBy =
+        wanted.duration && record.duration
+          ? Math.abs(record.duration - wanted.duration)
+          : null;
+      return {
+        order,
+        synced,
+        plain,
+        plainLines: plain.split("\n").filter(line => line.trim()).length,
+        offBy,
+        inSync: offBy === null || offBy <= SYNC_TOLERANCE_SECONDS,
+      };
+    })
+    .filter(candidate => candidate.plainLines > 0);
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const timed = candidates
+    .filter(candidate => candidate.inSync && candidate.synced.length > 0)
+    .toSorted(
+      (a, b) =>
+        b.synced.length - a.synced.length ||
+        (a.offBy ?? 0) - (b.offBy ?? 0) ||
+        a.order - b.order,
+    )[0];
+  if (timed) {
+    return { synced: timed.synced, plain: timed.plain };
+  }
+
+  const untimed = candidates.toSorted(
+    (a, b) =>
+      (a.offBy ?? 0) - (b.offBy ?? 0) ||
+      b.plainLines - a.plainLines ||
+      a.order - b.order,
+  )[0]!;
+  return { synced: null, plain: untimed.plain };
+}
+
 class LyricsService {
   private static instance: LyricsService;
   private cache = new Map<string, Lyrics | null>();
@@ -76,26 +217,6 @@ class LyricsService {
       LyricsService.instance = new LyricsService();
     }
     return LyricsService.instance;
-  }
-
-  /** Parse LRC format into timed lines */
-  private parseLrc(lrc: string): LyricLine[] {
-    const lines: LyricLine[] = [];
-    const lineRegex = /\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)/;
-
-    for (const rawLine of lrc.split("\n")) {
-      const match = lineRegex.exec(rawLine.trim());
-      if (match) {
-        const minutes = Number.parseInt(match[1]!, 10);
-        const seconds = Number.parseInt(match[2]!, 10);
-        const centiseconds = Number.parseInt(match[3]!.padEnd(3, "0"), 10);
-        const time = minutes * 60 + seconds + centiseconds / 1000;
-        const text = match[4]!.trim();
-        lines.push({ time, text });
-      }
-    }
-
-    return lines.sort((a, b) => a.time - b.time);
   }
 
   async getLyrics(
@@ -189,6 +310,64 @@ class LyricsService {
     artistName: string,
     duration?: number,
   ): Promise<Lyrics> {
+    const wanted = { trackName: cleanedTrack, artistName, duration };
+
+    // Search first, also without the "(feat. ...)" style extras, and keep the
+    // fullest recording that fits.
+    let searchError: unknown = null;
+    try {
+      const titles = new Set([cleanedTrack, stripTitleExtras(cleanedTrack)]);
+      for (const title of titles) {
+        const records = await this.searchLrclib(title, artistName);
+        const picked = pickLrclibLyrics(records, wanted);
+        if (picked) {
+          return picked;
+        }
+      }
+    } catch (error) {
+      searchError = error;
+      logger.warn("LyricsService", "LRCLIB search failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    // Then the exact-match endpoint, which the search can miss.
+    const exact = await this.getLrclibExact(cleanedTrack, artistName, duration);
+    if (exact.synced || exact.plain) {
+      return exact;
+    }
+    if (searchError) {
+      // "Not found" only counts when the search actually ran.
+      throw searchError;
+    }
+    return exact;
+  }
+
+  private async searchLrclib(
+    trackName: string,
+    artistName: string,
+  ): Promise<LrclibRecord[]> {
+    const params = new URLSearchParams({
+      track_name: trackName,
+      ...(artistName ? { artist_name: artistName } : {}),
+    });
+
+    const response = await fetch(`${LRCLIB_BASE}/search?${params.toString()}`, {
+      signal: AbortSignal.timeout(LRCLIB_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      throw new Error(`LRCLIB API error: ${response.status}`);
+    }
+
+    const data: unknown = await response.json();
+    return Array.isArray(data) ? (data as LrclibRecord[]) : [];
+  }
+
+  private async getLrclibExact(
+    cleanedTrack: string,
+    artistName: string,
+    duration?: number,
+  ): Promise<Lyrics> {
     const params = new URLSearchParams({
       track_name: cleanedTrack,
       artist_name: artistName,
@@ -211,7 +390,7 @@ class LyricsService {
       plainLyrics?: string;
     };
 
-    const parsedLrc = data.syncedLyrics ? this.parseLrc(data.syncedLyrics) : [];
+    const parsedLrc = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
     const plain = data.plainLyrics?.trim() ? data.plainLyrics : null;
 
     return {

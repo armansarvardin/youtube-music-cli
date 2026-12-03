@@ -64,11 +64,16 @@ export default function LyricsLayout() {
   // karaoke sweep doesn't visibly stair-step.
   const [smoothProgress, setSmoothProgress] = useState(state.progress);
   useEffect(() => {
-    const anchorProgress = state.progress;
+    // A track that is "playing" without a duration is still loading and not
+    // moving yet: hold the clock at its start instead of sweeping ahead of
+    // the audio.
+    const loading = state.isPlaying && state.duration === 0;
+    const running = state.isPlaying && !loading;
+    const anchorProgress = loading ? 0 : state.progress;
     const anchorTime = Date.now();
 
     const tick = () => {
-      const elapsed = state.isPlaying ? (Date.now() - anchorTime) / 1000 : 0;
+      const elapsed = running ? (Date.now() - anchorTime) / 1000 : 0;
       setSmoothProgress(
         Math.min(
           anchorProgress + elapsed,
@@ -78,7 +83,7 @@ export default function LyricsLayout() {
     };
 
     queueMicrotask(tick);
-    if (!state.isPlaying) {
+    if (!running) {
       return;
     }
 
@@ -111,8 +116,11 @@ export default function LyricsLayout() {
       }
     });
 
+    // The track's own length, not the player's: right after a track change
+    // the player still reports the previous track's duration, and a lookup
+    // with that length finds nothing.
     void lyricsService
-      .getLyrics(track.title, artist, state.duration || undefined)
+      .getLyrics(track.title, artist, track.duration || undefined)
       .then(result => {
         if (cancelled) {
           return;
@@ -145,7 +153,7 @@ export default function LyricsLayout() {
     return () => {
       cancelled = true;
     };
-  }, [lyricsService, state.currentTrack, state.duration]);
+  }, [lyricsService, state.currentTrack]);
 
   const track = state.currentTrack;
 

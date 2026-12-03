@@ -539,10 +539,15 @@ test("lyrics: transient lookup errors are retried instead of cached", async () =
     }
 
     if (url.host === "lrclib.net") {
-      lrclibCalls += 1;
       if (lrclibShouldFail) {
+        lrclibCalls += 1;
         return new Response("boom", { status: 500 });
       }
+      if (url.pathname.endsWith("/search")) {
+        // nothing in the search; the exact lookup below still has it
+        return new Response("[]", { status: 200 });
+      }
+      lrclibCalls += 1;
       return new Response(
         JSON.stringify({
           syncedLyrics: "[00:01.00]recovered line",
@@ -563,8 +568,248 @@ test("lyrics: transient lookup errors are retried instead of cached", async () =
 
   lrclibShouldFail = false;
   const lyrics = await service.getLyrics("Flaky Song", "A", 90);
-  expect(lrclibCalls).toBe(2); // second call actually hit the network again
+  // failed search + failed exact lookup, then the exact lookup again: the
+  // second call actually hit the network instead of a cached "no lyrics"
+  expect(lrclibCalls).toBe(3);
   expect(lyrics?.synced?.[0]?.text).toBe("recovered line");
+});
+
+test("lyrics: stripTitleExtras drops featured artists and edition notes", async () => {
+  const { stripTitleExtras } =
+    await import("../source/services/lyrics/lyrics.service.ts");
+
+  expect(
+    stripTitleExtras("Get Lucky (feat. Pharrell Williams and Nile Rodgers)"),
+  ).toBe("Get Lucky");
+  expect(stripTitleExtras("Dive (Radio Edit)")).toBe("Dive");
+  expect(stripTitleExtras("Teardrop feat. Elizabeth Fraser")).toBe("Teardrop");
+  expect(stripTitleExtras("Heroes - 2017 Remaster")).toBe("Heroes");
+  expect(stripTitleExtras("Weird Fishes / Arpeggi")).toBe(
+    "Weird Fishes / Arpeggi",
+  );
+  // never strips a title down to nothing
+  expect(stripTitleExtras("(Intro)")).toBe("(Intro)");
+});
+
+test("lyrics: pickLrclibLyrics takes the fullest recording that fits the track", async () => {
+  const { pickLrclibLyrics } =
+    await import("../source/services/lyrics/lyrics.service.ts");
+  const lrc = count =>
+    Array.from(
+      { length: count },
+      (_, index) =>
+        `[00:${String(index + 10).padStart(2, "0")}.00]line ${index + 1}`,
+    ).join("\n");
+  const wanted = {
+    trackName: "Nightcall",
+    artistName: "Kavinsky",
+    duration: 258,
+  };
+
+  // The one-line stub is what the exact-match endpoint used to return.
+  const picked = pickLrclibLyrics(
+    [
+      {
+        trackName: "Nightcall",
+        artistName: "Kavinsky",
+        duration: 258,
+        syncedLyrics: "[00:12.42] There is a nightcall",
+        plainLyrics: "There is a nightcall",
+      },
+      {
+        trackName: "Nightcall",
+        artistName: "Kavinsky",
+        duration: 247, // a different cut: its timings would be off
+        syncedLyrics: lrc(40),
+        plainLyrics: "x",
+      },
+      {
+        trackName: "Nightcall",
+        artistName: "Kavinsky",
+        duration: 259,
+        syncedLyrics: lrc(30),
+        plainLyrics: "full text",
+      },
+      {
+        trackName: "Nightcall (Dustin N'Guyen Remix)",
+        artistName: "Someone Else",
+        duration: 258,
+        syncedLyrics: lrc(50),
+      },
+    ],
+    wanted,
+  );
+
+  expect(picked?.synced).toHaveLength(30);
+  expect(picked?.plain).toBe("full text");
+});
+
+test("lyrics: pickLrclibLyrics shows untimed text when no recording is the right length", async () => {
+  const { pickLrclibLyrics } =
+    await import("../source/services/lyrics/lyrics.service.ts");
+  const records = [
+    {
+      trackName: "Get Lucky",
+      artistName: "Daft Punk",
+      duration: 248,
+      syncedLyrics: "[00:10.00]radio edit one\n[00:12.00]radio edit two",
+      plainLyrics: "radio edit one\nradio edit two",
+    },
+    {
+      trackName: "Get Lucky",
+      artistName: "Daft Punk feat. Pharrell Williams",
+      duration: 370,
+      syncedLyrics: "[00:20.00]album one\n[00:24.00]album two",
+      plainLyrics: "",
+    },
+  ];
+
+  // An 8-minute upload matches neither: text only, from the closest one.
+  const far = pickLrclibLyrics(records, {
+    trackName: "Get Lucky (feat. Pharrell Williams and Nile Rodgers)",
+    artistName: "Daft Punk",
+    duration: 480,
+  });
+  expect(far?.synced).toBeNull();
+  expect(far?.plain).toBe("album one\nalbum two");
+
+  // The right length gets its timings.
+  const album = pickLrclibLyrics(records, {
+    trackName: "Get Lucky",
+    artistName: "Daft Punk",
+    duration: 369,
+  });
+  expect(album?.synced?.[0]).toEqual({ time: 20, text: "album one" });
+
+  // Without a length there is nothing to compare: keep the timings.
+  const unknown = pickLrclibLyrics(records, {
+    trackName: "Get Lucky",
+    artistName: "Daft Punk",
+  });
+  expect(unknown?.synced).toHaveLength(2);
+});
+
+test("lyrics: pickLrclibLyrics ignores other songs, other artists and empty records", async () => {
+  const { pickLrclibLyrics } =
+    await import("../source/services/lyrics/lyrics.service.ts");
+  const wanted = { trackName: "Kids", artistName: "MGMT", duration: 303 };
+
+  expect(pickLrclibLyrics([], wanted)).toBeNull();
+  expect(
+    pickLrclibLyrics(
+      [
+        {
+          trackName: "Kidsos",
+          artistName: "MGMT",
+          duration: 303,
+          plainLyrics: "no",
+        },
+        {
+          trackName: "Kids",
+          artistName: "Robbie Williams",
+          duration: 303,
+          plainLyrics: "no",
+        },
+        {
+          trackName: "Kids",
+          artistName: "MGMT",
+          duration: 303,
+          plainLyrics: "  ",
+          syncedLyrics: null,
+        },
+      ],
+      wanted,
+    ),
+  ).toBeNull();
+  expect(
+    pickLrclibLyrics(
+      [
+        {
+          trackName: "Kids",
+          artistName: "MGMT",
+          duration: 303,
+          plainLyrics: "yes",
+        },
+      ],
+      wanted,
+    ),
+  ).toEqual({ synced: null, plain: "yes" });
+});
+
+test("lyrics: getLyrics searches LRCLIB and retries without the featured artists", async () => {
+  const lyricsModule =
+    await import("../source/services/lyrics/lyrics.service.ts");
+  const musixmatchModule =
+    await import("../source/services/lyrics/musixmatch.service.ts");
+
+  musixmatchModule.resetMusixmatchServiceForTests(
+    path.join(makeTempDir(), "musixmatch-token.json"),
+  );
+  const service = lyricsModule.getLyricsService();
+  service.clearCache();
+
+  const lrclibRequests = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = toUrl(input);
+
+    if (isMusixmatchEndpoint(url, "token.get")) {
+      return new Response(
+        JSON.stringify({
+          message: { header: { status_code: 200 }, body: { user_token: "t" } },
+        }),
+        { status: 200 },
+      );
+    }
+    if (isMusixmatchEndpoint(url, "track.search")) {
+      return new Response(
+        JSON.stringify({ message: { body: { track_list: [] } } }),
+        { status: 200 },
+      );
+    }
+    if (url.host === "lrclib.net") {
+      lrclibRequests.push(
+        `${url.pathname.split("/").pop()}:${url.searchParams.get("track_name")}`,
+      );
+      if (
+        url.pathname.endsWith("/search") &&
+        url.searchParams.get("track_name") === "Night Drive"
+      ) {
+        return new Response(
+          JSON.stringify([
+            {
+              trackName: "Night Drive",
+              artistName: "Tester",
+              duration: 200,
+              syncedLyrics: "[00:05.00]first\n[00:09.00]second",
+              plainLyrics: "first\nsecond",
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.pathname.endsWith("/search")) {
+        return new Response("[]", { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+  __fileTeardowns.push(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const lyrics = await service.getLyrics(
+    "Night Drive (feat. Someone)",
+    "Tester",
+    201,
+  );
+
+  expect(lyrics?.synced).toHaveLength(2);
+  expect(lrclibRequests).toEqual([
+    "search:Night Drive (feat. Someone)",
+    "search:Night Drive",
+  ]);
 });
 
 test("lyrics: musixmatch token follows cookie redirect and retries captcha", async () => {
