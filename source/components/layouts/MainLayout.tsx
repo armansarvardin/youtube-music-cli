@@ -244,11 +244,9 @@ function MainLayout() {
   useKeyBinding(resolveKeybinding("BACK"), handleGlobalBack, {
     bypassBlock: true,
   });
+  // The radio screen uses / to find stations.
   useKeyBinding(
-    navState.currentView === VIEW.RADIO ||
-      navState.currentView === VIEW.LIVE_STREAMS
-      ? []
-      : resolveKeybinding("SEARCH"),
+    navState.currentView === VIEW.RADIO ? [] : resolveKeybinding("SEARCH"),
     goToSearch,
   );
   useKeyBinding(resolveKeybinding("PLAYLISTS"), goToPlaylists);

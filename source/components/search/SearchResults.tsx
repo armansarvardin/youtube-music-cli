@@ -1,22 +1,19 @@
-import { Box, Text } from "ink";
-// Search results component
+// Search results: a scrolling list of songs, albums, artists and playlists.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
 import { usePlaylist } from "../../hooks/usePlaylist.ts";
-import { useTerminalSize } from "../../hooks/useTerminalSize.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
 import { getDownloadService } from "../../services/download/download.service.ts";
 import { logger } from "../../services/logger/logger.service.ts";
 import { getMusicService } from "../../services/youtube-music/api.ts";
 import { useFavorites } from "../../stores/favorites.store.tsx";
 import type { SearchResult, Track } from "../../types/youtube-music.types.ts";
 import { formatDownloadProgress } from "../../utils/download-progress.ts";
-import { formatTime, truncate } from "../../utils/format.ts";
-import { ICONS } from "../../utils/icons.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import ScrollList from "../shell/ScrollList.tsx";
+import ResultRow from "./ResultRow.tsx";
 
 // Generate unique component instance ID
 let instanceCounter = 0;
@@ -29,126 +26,6 @@ type Props = {
   onDownloadStatus?: (message: string) => void;
 };
 
-// Memoized individual result item to prevent full list re-render on selection change
-interface SearchResultItemProps {
-  result: SearchResult;
-  index: number;
-  isSelected: boolean;
-  theme: ReturnType<typeof useTheme>["theme"];
-  maxTitleWidth: number;
-  ICONS: typeof ICONS;
-  isFavorite: (videoId: string) => boolean;
-  truncate: typeof truncate;
-  formatTime: typeof formatTime;
-}
-
-const SearchResultItem = React.memo(function SearchResultItem({
-  result,
-  index,
-  isSelected,
-  theme,
-  maxTitleWidth,
-  ICONS,
-  isFavorite,
-  truncate,
-  formatTime,
-}: SearchResultItemProps) {
-  const data = result.data;
-
-  const title =
-    "title" in data ? data.title : "name" in data ? data.name : "Unknown";
-
-  const isFav =
-    result.type === "song" && "videoId" in data
-      ? isFavorite((data as Track).videoId)
-      : false;
-
-  const trackInfo =
-    result.type === "song"
-      ? (() => {
-          const track = data as Track;
-          const artistName =
-            track.artists.length > 0
-              ? track.artists.map(a => a.name).join(", ")
-              : "";
-          const albumName = track.album?.name || "";
-          const duration = track.duration || 0;
-          return { artistName, albumName, duration };
-        })()
-      : null;
-
-  // Color by type
-  const typeColor =
-    result.type === "song"
-      ? theme.colors.primary
-      : result.type === "artist"
-        ? theme.colors.accent
-        : result.type === "album"
-          ? theme.colors.secondary
-          : theme.colors.dim;
-
-  return (
-    <Box
-      paddingX={1}
-      flexShrink={0}
-      backgroundColor={isSelected ? theme.colors.secondary : undefined}
-    >
-      <Text
-        color={isSelected ? theme.colors.primary : theme.colors.dim}
-        bold={isSelected}
-      >
-        {(isSelected ? "> " : "  ") + (index + 1).toString().padEnd(4)}
-      </Text>
-
-      <Text
-        color={isSelected ? theme.colors.primary : typeColor}
-        bold={isSelected}
-      >
-        {result.type.toUpperCase().padEnd(10)}
-      </Text>
-
-      <Text
-        color={isSelected ? theme.colors.primary : theme.colors.text}
-        bold={isSelected}
-      >
-        {isFav ? `${ICONS.HEART} ` : ""}
-        {truncate(title, maxTitleWidth)}
-      </Text>
-
-      {trackInfo && (
-        <>
-          {trackInfo.artistName && (
-            <Text
-              color={isSelected ? theme.colors.primary : theme.colors.accent}
-              bold={isSelected}
-            >
-              {" "}
-              {truncate(trackInfo.artistName, 18)}
-            </Text>
-          )}
-
-          {trackInfo.albumName && (
-            <Text color={isSelected ? theme.colors.primary : theme.colors.dim}>
-              {" "}
-              {truncate(trackInfo.albumName, 16)}
-            </Text>
-          )}
-
-          {trackInfo.duration > 0 && (
-            <Text
-              color={isSelected ? theme.colors.primary : theme.colors.secondary}
-              bold={isSelected}
-            >
-              {" "}
-              {formatTime(trackInfo.duration)}
-            </Text>
-          )}
-        </>
-      )}
-    </Box>
-  );
-});
-
 function SearchResults({
   results,
   selectedIndex,
@@ -156,9 +33,9 @@ function SearchResults({
   onMixCreated,
   onDownloadStatus,
 }: Props) {
-  const { theme } = useTheme();
   const { dispatch } = useNavigation();
   const {
+    state: playerState,
     play,
     dispatch: playerDispatch,
     addToQueue,
@@ -166,7 +43,7 @@ function SearchResults({
     startRadio,
   } = usePlayer();
   const { isFavorite, toggleFavorite } = useFavorites();
-  const { columns, rows } = useTerminalSize();
+  const pageRowsRef = useRef(10);
   const musicService = getMusicService();
   const downloadService = getDownloadService();
   const { createPlaylist } = usePlaylist();
@@ -193,20 +70,22 @@ function SearchResults({
     };
   }, []);
 
-  // Navigate results with arrow keys
-  const navigateUp = useCallback(() => {
-    if (!isActive) return;
-    if (selectedIndex > 0) {
-      dispatch({ category: "SET_SELECTED_RESULT", index: selectedIndex - 1 });
-    }
-  }, [selectedIndex, dispatch, isActive]);
+  // Move the selection; it lives in the navigation store so the search
+  // screen can show "3/20" and reset it for a new search.
+  const moveTo = useCallback(
+    (index: number) => {
+      if (!isActive || results.length === 0) return;
+      const next = Math.max(0, Math.min(results.length - 1, index));
+      if (next !== selectedIndex) {
+        dispatch({ category: "SET_SELECTED_RESULT", index: next });
+      }
+    },
+    [selectedIndex, results.length, dispatch, isActive],
+  );
 
-  const navigateDown = useCallback(() => {
-    if (!isActive) return;
-    if (selectedIndex < results.length - 1) {
-      dispatch({ category: "SET_SELECTED_RESULT", index: selectedIndex + 1 });
-    }
-  }, [selectedIndex, results.length, dispatch, isActive]);
+  const setPageRows = useCallback((rows: number) => {
+    pageRowsRef.current = Math.max(1, rows);
+  }, []);
 
   // Play selected result
   const playSelected = useCallback(async () => {
@@ -382,8 +261,9 @@ function SearchResults({
       playerDispatch({ category: "PLAY", track: firstTrack });
     }
 
+    // The message is cut at the view's width, so the long name comes last.
     mixCreatedRef.current?.(
-      `Created mix "${playlist.name}" with ${uniqueTracks.length} tracks — playing now (Esc to go back).`,
+      `Playing a mix of ${uniqueTracks.length} tracks, saved as "${playlist.name}"`,
     );
   }, [
     createPlaylist,
@@ -459,8 +339,14 @@ function SearchResults({
     }
   }, [isActive, results, selectedIndex, playNext]);
 
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
+  useKeyBinding(resolveKeybinding("UP"), () => moveTo(selectedIndex - 1));
+  useKeyBinding(resolveKeybinding("DOWN"), () => moveTo(selectedIndex + 1));
+  useKeyBinding(["pageup"], () => moveTo(selectedIndex - pageRowsRef.current));
+  useKeyBinding(["pagedown"], () =>
+    moveTo(selectedIndex + pageRowsRef.current),
+  );
+  useKeyBinding(["home"], () => moveTo(0));
+  useKeyBinding(["end"], () => moveTo(results.length - 1));
   useKeyBinding(resolveKeybinding("SELECT"), handleSelect);
   useKeyBinding(resolveKeybinding("ADD_TO_QUEUE"), enqueueSelected);
   useKeyBinding(resolveKeybinding("PLAY_NEXT"), playNextSelected);
@@ -478,52 +364,30 @@ function SearchResults({
     }
   });
 
-  // Note: Removed redundant useEffect that was syncing selectedIndex to dispatch
-  // This was causing unnecessary re-renders. The selectedIndex is already managed
-  // by the parent component (SearchLayout) and passed down as a prop.
-
   if (results.length === 0) {
     return null;
   }
 
-  // Calculate responsive truncation
-  const maxVisible = Math.max(5, rows - 18);
-  const start = Math.max(
-    0,
-    Math.min(
-      selectedIndex - Math.floor(maxVisible / 2),
-      Math.max(0, results.length - maxVisible),
-    ),
-  );
-  const maxTitleWidth = Math.max(20, Math.floor(columns * 0.35));
+  const playingId = playerState.currentTrack?.videoId;
 
   return (
-    <Box
-      flexDirection="column"
-      height={maxVisible}
-      overflow="hidden"
-      contentOffsetY={start}
-      flexShrink={0}
-    >
-      {results.map((result, index) => {
-        const isSelected = index === selectedIndex;
-
+    <ScrollList
+      items={results}
+      selectedIndex={selectedIndex}
+      onVisibleRowsChange={setPageRows}
+      renderItem={(result, _index, selected) => {
+        const videoId =
+          result.type === "song" ? (result.data as Track).videoId : undefined;
         return (
-          <SearchResultItem
-            key={index}
+          <ResultRow
             result={result}
-            index={index}
-            isSelected={isSelected}
-            theme={theme}
-            maxTitleWidth={maxTitleWidth}
-            ICONS={ICONS}
-            isFavorite={isFavorite}
-            truncate={truncate}
-            formatTime={formatTime}
+            selected={selected}
+            playing={Boolean(videoId) && videoId === playingId}
+            favorite={videoId ? isFavorite(videoId) : false}
           />
         );
-      })}
-    </Box>
+      }}
+    />
   );
 }
 

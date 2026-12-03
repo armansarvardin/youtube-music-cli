@@ -182,7 +182,8 @@ export const KEYBINDINGS = {
   REMOVE_FROM_PLAYLIST: ["d"],
   CREATE_PLAYLIST: ["c"],
   CREATE_MIX: ["m"],
-  DELETE_PLAYLIST: ["D"],
+  // Not "D": that is the same keypress as DOWNLOAD (shift+d), which wins.
+  DELETE_PLAYLIST: ["delete"],
   DOWNLOAD: ["shift+d"],
 } as const;
 

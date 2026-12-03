@@ -1,22 +1,26 @@
-import { Box, Text } from "ink";
-import TextInput from "ink-text-input";
-// Plugin install dialog - prompts for plugin name or URL
+// Plugin install prompt: asks for a plugin name or a GitHub URL.
 import { useCallback, useState } from "react";
 
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useKeyboardBlocker } from "../../hooks/useKeyboardBlocker.tsx";
-import { useTheme } from "../../hooks/useTheme.ts";
 import { usePlugins } from "../../stores/plugins.store.tsx";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import InputLine from "../shell/InputLine.tsx";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
 
 interface PluginInstallDialogProps {
   onClose: () => void;
 }
 
+const HINTS = [
+  ["Enter", "Install"],
+  ["Esc", "Cancel"],
+] as const;
+
 export default function PluginInstallDialog({
   onClose,
 }: PluginInstallDialogProps) {
-  const { theme } = useTheme();
   const { installPlugin, state } = usePlugins();
   const [input, setInput] = useState("");
   const [installing, setInstalling] = useState(false);
@@ -60,77 +64,30 @@ export default function PluginInstallDialog({
   useKeyBinding(resolveKeybinding("BACK"), handleClose, { bypassBlock: true });
 
   return (
-    <Box
-      flexDirection="column"
-      gap={1}
+    <Screen
+      title="Plugins"
+      meta={installing ? "installing" : "install"}
+      hints={HINTS}
     >
-      {/* Header */}
-      <Box
-        borderStyle="double"
-        borderColor={theme.colors.secondary}
-        paddingX={1}
-      >
-        <Text
-          bold
-          color={theme.colors.primary}
-        >
-          Install Plugin
-        </Text>
-      </Box>
-
-      {/* Instructions */}
-      <Box paddingX={1}>
-        <Text color={theme.colors.dim}>
-          Enter a plugin name (from default repo) or GitHub URL:
-        </Text>
-      </Box>
-
-      {/* Input */}
-      <Box paddingX={1}>
-        <Text color={theme.colors.text}>{"> "}</Text>
-        <TextInput
-          value={input}
-          onChange={setInput}
-          onSubmit={handleSubmit}
-          placeholder="e.g., adblock or https://github.com/user/plugin"
-        />
-      </Box>
-
-      {/* Installing indicator */}
-      {installing && (
-        <Box paddingX={1}>
-          <Text color={theme.colors.warning}>Installing...</Text>
-        </Box>
-      )}
-
-      {/* Result */}
-      {result && (
-        <Box paddingX={1}>
-          <Text
-            color={result.success ? theme.colors.success : theme.colors.error}
-          >
-            {result.success ? "✓" : "✗"} {result.message}
-          </Text>
-        </Box>
-      )}
-
-      {/* Error from state */}
-      {state.error && !result && (
-        <Box paddingX={1}>
-          <Text color={theme.colors.error}>Error: {state.error}</Text>
-        </Box>
-      )}
-
-      {/* Help */}
-      <Box
-        marginTop={1}
-        paddingX={1}
-      >
-        <Text color={theme.colors.dim}>
-          Press <Text color={theme.colors.text}>Enter</Text> to install,{" "}
-          <Text color={theme.colors.text}>Esc</Text> to cancel
-        </Text>
-      </Box>
-    </Box>
+      <Notice>
+        A plugin name from the default repository, or a GitHub URL.
+      </Notice>
+      <InputLine
+        label="Install"
+        value={input}
+        onChange={setInput}
+        onSubmit={() => void handleSubmit()}
+        placeholder="adblock or https://github.com/user/plugin"
+      />
+      {installing ? <Notice kind="warning">Installing…</Notice> : null}
+      {result ? (
+        <Notice kind={result.success ? "success" : "error"}>
+          {result.success ? "✓" : "✗"} {result.message}
+        </Notice>
+      ) : null}
+      {state.error && !result ? (
+        <Notice kind="error">Error: {state.error}</Notice>
+      ) : null}
+    </Screen>
   );
 }

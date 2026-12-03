@@ -1,31 +1,68 @@
-import { Box, Text } from "ink";
-import TextInput from "ink-text-input";
-// Import layout component for playlist import
+// Import a playlist from Spotify or YouTube: pick the source, paste the
+// link, optionally name it, then watch it being matched.
+import { Text } from "ink";
 import { useCallback, useState } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useKeyboardBlocker } from "../../hooks/useKeyboardBlocker.tsx";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
 import { getImportService } from "../../services/import/import.service.ts";
 import type { ImportProgress, ImportSource } from "../../types/import.types.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import InputLine from "../shell/InputLine.tsx";
+import MenuRow from "../shell/MenuRow.tsx";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+import SectionHeader from "../shell/SectionHeader.tsx";
 import ImportProgressComponent from "./ImportProgress.tsx";
 
-const SOURCES: Array<{ key: ImportSource; label: string }> = [
-  { key: "spotify", label: "Spotify" },
-  { key: "youtube", label: "YouTube" },
+type Step = "source" | "url" | "name" | "importing" | "result";
+
+const SOURCES: Array<{ key: ImportSource; label: string; example: string }> = [
+  {
+    key: "spotify",
+    label: "Spotify",
+    example: "https://open.spotify.com/playlist/...",
+  },
+  {
+    key: "youtube",
+    label: "YouTube",
+    example: "https://www.youtube.com/playlist?list=...",
+  },
 ];
+
+const STEP_META: Record<Step, string> = {
+  source: "1/3 source",
+  url: "2/3 link",
+  name: "3/3 name",
+  importing: "importing",
+  result: "done",
+};
+
+const STEP_HINTS: Record<Step, readonly Hint[]> = {
+  source: [["Enter", "Next"]],
+  url: [
+    ["Enter", "Next"],
+    ["Esc", "Back"],
+  ],
+  name: [
+    ["Enter", "Import"],
+    ["Esc", "Skip"],
+  ],
+  importing: [],
+  result: [["Enter", "Done"]],
+};
 
 export default function ImportLayout() {
   const { theme } = useTheme();
   const { dispatch } = useNavigation();
   const importService = getImportService();
 
-  const [step, setStep] = useState<
-    "source" | "url" | "name" | "importing" | "result"
-  >("source");
-  const [selectedSource, setSelectedSource] = useState<number>(0);
+  const [step, setStep] = useState<Step>("source");
   const [url, setUrl] = useState("");
   const [customName, setCustomName] = useState("");
   const [progress, setProgress] = useState<ImportProgress | null>(null);
@@ -36,6 +73,10 @@ export default function ImportLayout() {
     errors: string[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errors = result?.errors ?? [];
+
+  const { selectedIndex: selectedSource, setPageRows: setSourcePageRows } =
+    useListNavigation(SOURCES.length, { enabled: step === "source" });
 
   const startImport = useCallback(async () => {
     setStep("importing");
@@ -82,10 +123,6 @@ export default function ImportLayout() {
     }
   }, [step, dispatch, startImport]);
 
-  const selectSource = useCallback(() => {
-    setStep("url");
-  }, []);
-
   const submitUrl = useCallback(() => {
     if (url.trim()) {
       setStep("name");
@@ -93,24 +130,17 @@ export default function ImportLayout() {
   }, [url]);
 
   const submitName = useCallback(() => {
-    startImport();
+    void startImport();
   }, [startImport]);
 
-  // Keyboard bindings
-  useKeyBinding(resolveKeybinding("UP"), () => {
-    if (step === "source") {
-      setSelectedSource(prev => Math.max(0, prev - 1));
-    }
-  });
-
-  useKeyBinding(resolveKeybinding("DOWN"), () => {
-    if (step === "source") {
-      setSelectedSource(prev => Math.min(SOURCES.length - 1, prev + 1));
-    }
-  });
+  // The errors of a finished import scroll like any other list.
+  const { selectedIndex: selectedError, setPageRows: setErrorPageRows } =
+    useListNavigation(errors.length, {
+      enabled: step === "result" && errors.length > 0,
+    });
 
   useKeyBinding(resolveKeybinding("SELECT"), () => {
-    if (step === "source") selectSource();
+    if (step === "source") setStep("url");
     else if (step === "url") submitUrl();
     else if (step === "name") submitName();
     else if (step === "result") goBack();
@@ -122,195 +152,101 @@ export default function ImportLayout() {
   useKeyboardBlocker(isTypingStep);
   useKeyBinding(resolveKeybinding("BACK"), goBack, { bypassBlock: true });
 
+  const source = SOURCES[selectedSource]!;
+
   return (
-    <Box
-      flexDirection="column"
-      gap={1}
-      paddingX={1}
+    <Screen
+      title="Import"
+      meta={STEP_META[step]}
+      hints={STEP_HINTS[step]}
     >
-      {/* Header */}
-      <Box
-        borderStyle="double"
-        borderColor={theme.colors.secondary}
-        paddingX={1}
-        marginBottom={1}
-      >
-        <Text
-          bold
-          color={theme.colors.primary}
-        >
-          Import Playlist
-        </Text>
-      </Box>
+      {error ? <Notice kind="error">Error: {error}</Notice> : null}
 
-      {/* Error display */}
-      {error && (
-        <Box paddingX={1}>
-          <Text color={theme.colors.error}>Error: {error}</Text>
-        </Box>
-      )}
+      {step === "source" ? (
+        <>
+          <Notice>Where is the playlist you want to bring in?</Notice>
+          <ScrollList
+            items={SOURCES}
+            selectedIndex={selectedSource}
+            onVisibleRowsChange={setSourcePageRows}
+            getKey={item => item.key}
+            renderItem={(item, _index, selected) => (
+              <MenuRow
+                selected={selected}
+                label={item.label}
+                detail={item.example}
+              />
+            )}
+          />
+        </>
+      ) : null}
 
-      {/* Step: Source selection */}
-      {step === "source" && (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Text color={theme.colors.dim}>Select playlist source:</Text>
-          {SOURCES.map((source, index) => (
-            <Box
-              key={source.key}
-              paddingX={1}
-            >
-              <Text
-                backgroundColor={
-                  index === selectedSource ? theme.colors.primary : undefined
-                }
-                color={
-                  index === selectedSource
-                    ? theme.colors.background
-                    : theme.colors.text
-                }
-                bold={index === selectedSource}
-              >
-                {index === selectedSource ? "► " : "  "}
-                {source.label}
-              </Text>
-            </Box>
-          ))}
-        </Box>
-      )}
+      {step === "url" ? (
+        <>
+          <Notice>Paste the {source.label} playlist link or its ID.</Notice>
+          <InputLine
+            label="Link"
+            value={url}
+            onChange={setUrl}
+            onSubmit={submitUrl}
+            placeholder={source.example}
+          />
+        </>
+      ) : null}
 
-      {/* Step: URL input */}
-      {step === "url" && (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Text color={theme.colors.dim}>
-            Enter {SOURCES[selectedSource]!.label} playlist URL or ID:
-          </Text>
-          <Box paddingX={1}>
-            <TextInput
-              value={url}
-              onChange={setUrl}
-              onSubmit={submitUrl}
-              placeholder="Paste URL or ID here..."
-              focus
-            />
-          </Box>
-          <Text color={theme.colors.dim}>
-            Examples:{" "}
-            {SOURCES[selectedSource]!.key === "spotify"
-              ? "https://open.spotify.com/playlist/..."
-              : "https://www.youtube.com/playlist?list=..."}
-          </Text>
-        </Box>
-      )}
+      {step === "name" ? (
+        <>
+          <Notice>
+            Name for the new playlist. Leave it empty to keep the original.
+          </Notice>
+          <InputLine
+            label="Name"
+            value={customName}
+            onChange={setCustomName}
+            onSubmit={submitName}
+            placeholder="original name"
+          />
+        </>
+      ) : null}
 
-      {/* Step: Custom name (optional) */}
-      {step === "name" && (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Text color={theme.colors.dim}>
-            Custom playlist name (optional, Esc to skip):
-          </Text>
-          <Box paddingX={1}>
-            <TextInput
-              value={customName}
-              onChange={setCustomName}
-              onSubmit={submitName}
-              placeholder="Leave empty to use original name"
-              focus
-            />
-          </Box>
-          <Text color={theme.colors.dim}>
-            Press Enter to import or Esc to skip
-          </Text>
-        </Box>
-      )}
+      {step === "importing" ? (
+        progress ? (
+          <ImportProgressComponent progress={progress} />
+        ) : (
+          <Notice kind="warning">Starting…</Notice>
+        )
+      ) : null}
 
-      {/* Step: Importing */}
-      {step === "importing" && progress && (
-        <ImportProgressComponent progress={progress} />
-      )}
-
-      {/* Step: Result */}
-      {step === "result" && result && (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Box paddingX={1}>
-            <Text
-              color={theme.colors.success}
-              bold
-            >
-              ✓ Import completed!
-            </Text>
-          </Box>
-          <Box paddingX={1}>
-            <Text>Playlist: {result.playlistName}</Text>
-          </Box>
-          <Box paddingX={1}>
-            <Text>
-              Matched:{" "}
-              <Text color={theme.colors.primary}>{result.matched}</Text>/
-              {result.total} tracks
-            </Text>
-          </Box>
-          {result.errors.length > 0 && (
-            <Box
-              flexDirection="column"
-              gap={1}
-              marginTop={1}
-            >
-              <Text
-                color={theme.colors.dim}
-                bold
-              >
-                Errors ({result.errors.length}):
-              </Text>
-              {result.errors.slice(0, 5).map((err, i) => (
-                <Box
-                  key={i}
-                  paddingX={2}
-                >
-                  <Text color={theme.colors.error}>• {err}</Text>
-                </Box>
-              ))}
-              {result.errors.length > 5 && (
-                <Box paddingX={2}>
-                  <Text color={theme.colors.dim}>
-                    ... and {result.errors.length - 5} more
-                  </Text>
-                </Box>
-              )}
-            </Box>
-          )}
-          <Box
-            marginTop={1}
-            paddingX={1}
-          >
-            <Text color={theme.colors.dim}>Press Enter to continue</Text>
-          </Box>
-        </Box>
-      )}
-
-      {/* Help text */}
-      {step !== "importing" && step !== "result" && (
-        <Box marginTop={1}>
-          <Text color={theme.colors.dim}>
-            {step === "source"
-              ? "↑↓ to select, Enter to continue, Esc/q to go back"
-              : step === "name"
-                ? "Enter to import, Esc to skip"
-                : "Enter to continue, Esc to go back"}
-          </Text>
-        </Box>
-      )}
-    </Box>
+      {step === "result" && result ? (
+        <>
+          <Notice kind="success">✓ Imported {result.playlistName}</Notice>
+          <Notice>
+            Matched <Text color={theme.colors.primary}>{result.matched}</Text>/
+            {result.total} tracks
+          </Notice>
+          {errors.length > 0 ? (
+            <>
+              <SectionHeader
+                title="Errors"
+                meta={`${selectedError + 1}/${errors.length}`}
+              />
+              <ScrollList
+                items={errors}
+                selectedIndex={selectedError}
+                onVisibleRowsChange={setErrorPageRows}
+                getKey={(_item, index) => String(index)}
+                renderItem={(item, _index, selected) => (
+                  <MenuRow
+                    selected={selected}
+                    icon="!"
+                    label={item}
+                  />
+                )}
+              />
+            </>
+          ) : null}
+        </>
+      ) : null}
+    </Screen>
   );
 }

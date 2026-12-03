@@ -1,4 +1,4 @@
-// YouTube Music account login/logout view
+// YouTube Music account screen: who is signed in, or the sign-in steps.
 import { Box, Text } from "ink";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -11,8 +11,37 @@ import {
   OAUTH_UNSUPPORTED_MESSAGE,
 } from "../../services/auth/auth.service.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
 
 type LoginState = "idle" | "pending" | "authenticating" | "success" | "error";
+
+const RETRY_HINTS = [["r", "Retry"]] as const;
+const NO_HINTS = [] as const;
+
+/**
+ * A message that may be longer than the line: it wraps instead of being cut
+ * off, and lines the message itself indents (commands) keep their indent.
+ */
+function Paragraph({ text, color }: { text: string; color?: string }) {
+  return (
+    <Box
+      flexDirection="column"
+      flexShrink={0}
+      paddingLeft={2}
+    >
+      {text.split("\n").map((line, index) => (
+        <Text
+          key={index}
+          color={color}
+          wrap="wrap"
+        >
+          {line}
+        </Text>
+      ))}
+    </Box>
+  );
+}
 
 export default function LoginView() {
   const { theme } = useTheme();
@@ -86,176 +115,114 @@ export default function LoginView() {
     });
   }, [handleLogin, status.loggedIn]);
 
-  return (
-    <Box
-      flexDirection="column"
-      paddingX={1}
-      paddingY={1}
-    >
-      <Box marginBottom={1}>
-        <Text
-          color={theme.colors.primary}
-          bold
-        >
-          Account
-        </Text>
-      </Box>
-
-      {status.loggedIn ? (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Box>
-            <Text color={theme.colors.text}>
-              Signed in as:{" "}
-              <Text
-                bold
-                color={theme.colors.primary}
-              >
-                {status.accountName ?? "YouTube account"}
-              </Text>
-            </Text>
-          </Box>
-          {status.method === "cookie" ? (
-            <Box>
-              <Text color={theme.colors.text}>
-                Using cookie-based authentication
-              </Text>
-            </Box>
-          ) : (
-            <>
-              <Box flexDirection="column">
-                {OAUTH_UNSUPPORTED_MESSAGE.split("\n").map(line => (
-                  <Text
-                    key={line}
-                    color="yellow"
-                  >
-                    {line}
-                  </Text>
-                ))}
-              </Box>
-              {!status.tokenValid && (
-                <Box>
-                  <Text color="yellow">
-                    Token expired (will refresh automatically)
-                  </Text>
-                </Box>
-              )}
-            </>
-          )}
-          <Box>
-            <Text color={theme.colors.dim}>Esc to go back</Text>
-          </Box>
-        </Box>
-      ) : loginState === "authenticating" && deviceCode ? (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Box>
-            <Text color={theme.colors.text}>
-              Open{" "}
-              <Text
-                bold
-                color={theme.colors.primary}
-              >
-                {deviceCode.verificationUrl}
-              </Text>{" "}
-              in your browser
-            </Text>
-          </Box>
-          <Box>
-            <Text color={theme.colors.text}>Enter this code:</Text>
-          </Box>
-          <Box
-            justifyContent="center"
-            borderStyle="round"
-            borderColor={theme.colors.primary}
-            paddingX={2}
-            paddingY={1}
+  if (status.loggedIn) {
+    return (
+      <Screen
+        title="Account"
+        meta="signed in"
+        hints={NO_HINTS}
+      >
+        <Notice>
+          Signed in as{" "}
+          <Text
+            bold
+            color={theme.colors.primary}
           >
-            <Text
-              color={theme.colors.primary}
-              bold
-            >
-              {deviceCode.userCode}
-            </Text>
-          </Box>
-          <Box marginTop={1}>
-            <Text color={theme.colors.dim}>Waiting for authorization...</Text>
-          </Box>
-        </Box>
-      ) : loginState === "success" ? (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Box>
-            <Text
-              color="green"
-              bold
-            >
-              ✓ Successfully signed in!
-            </Text>
-          </Box>
-          <Box>
-            <Text color={theme.colors.dim}>Press Esc to continue</Text>
-          </Box>
-        </Box>
-      ) : loginState === "error" ? (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Box>
-            <Text
-              color="red"
-              bold
-            >
-              ✗ Login failed
-            </Text>
-          </Box>
-          {error && (
-            <Box>
-              <Text color={theme.colors.dim}>{error}</Text>
-            </Box>
-          )}
-          {showCookieFallback && (
-            <Box
-              flexDirection="column"
-              gap={1}
-              marginTop={1}
-            >
-              {COOKIE_LOGIN_HINT.split("\n").map(line => (
-                <Box key={line}>
-                  <Text color={theme.colors.text}>{line}</Text>
-                </Box>
-              ))}
-            </Box>
-          )}
-          <Box>
-            <Text color={theme.colors.dim}>
-              Press{" "}
-              <Text
-                bold
-                color={theme.colors.primary}
-              >
-                R
-              </Text>{" "}
-              to retry, Esc to go back
-            </Text>
-          </Box>
-        </Box>
-      ) : (
-        <Box>
-          <Text color={theme.colors.dim}>{progress}</Text>
-        </Box>
-      )}
+            {status.accountName ?? "YouTube account"}
+          </Text>
+        </Notice>
+        {status.method === "cookie" ? (
+          <Notice>Using cookie-based authentication</Notice>
+        ) : (
+          <>
+            <Paragraph
+              text={OAUTH_UNSUPPORTED_MESSAGE}
+              color={theme.colors.warning}
+            />
+            {!status.tokenValid ? (
+              <Notice kind="warning">
+                Token expired (will refresh automatically)
+              </Notice>
+            ) : null}
+          </>
+        )}
+      </Screen>
+    );
+  }
 
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>Esc to go back</Text>
-      </Box>
-    </Box>
+  if (loginState === "authenticating" && deviceCode) {
+    return (
+      <Screen
+        title="Account"
+        meta="waiting for you"
+        hints={NO_HINTS}
+      >
+        <Notice>
+          Open{" "}
+          <Text
+            bold
+            color={theme.colors.primary}
+          >
+            {deviceCode.verificationUrl}
+          </Text>{" "}
+          in your browser and enter this code:
+        </Notice>
+        <Box
+          flexShrink={0}
+          height={3}
+          alignItems="center"
+          paddingLeft={4}
+        >
+          <Text
+            bold
+            color={theme.colors.accent}
+          >
+            {deviceCode.userCode.split("").join(" ")}
+          </Text>
+        </Box>
+        <Notice>Waiting for authorization…</Notice>
+      </Screen>
+    );
+  }
+
+  if (loginState === "success") {
+    return (
+      <Screen
+        title="Account"
+        meta="signed in"
+        hints={NO_HINTS}
+      >
+        <Notice kind="success">✓ Successfully signed in</Notice>
+      </Screen>
+    );
+  }
+
+  if (loginState === "error") {
+    return (
+      <Screen
+        title="Account"
+        meta="sign-in failed"
+        hints={RETRY_HINTS}
+      >
+        <Notice kind="error">✗ Login failed</Notice>
+        {error ? (
+          <Paragraph
+            text={error}
+            color={theme.colors.dim}
+          />
+        ) : null}
+        {showCookieFallback ? <Paragraph text={COOKIE_LOGIN_HINT} /> : null}
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen
+      title="Account"
+      meta="signing in"
+      hints={NO_HINTS}
+    >
+      <Notice>{progress}</Notice>
+    </Screen>
   );
 }

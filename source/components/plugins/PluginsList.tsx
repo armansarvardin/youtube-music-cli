@@ -1,62 +1,37 @@
-// Plugins list component - displays installed plugins
-import { Box, Text } from "ink";
-
-import { useTheme } from "../../hooks/useTheme.ts";
+// Installed plugins, one per line: "> ● Adblock · v1.0.0            enabled"
 import type { PluginInstance } from "../../types/plugin.types.ts";
+import MenuRow from "../shell/MenuRow.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
 
 interface PluginsListProps {
   plugins: PluginInstance[];
   selectedIndex: number;
-  onToggle?: (pluginId: string) => void;
+  /** Reports how many rows fit, for page up / page down. */
+  onVisibleRowsChange?: (rows: number) => void;
 }
 
 export default function PluginsList({
   plugins,
   selectedIndex,
+  onVisibleRowsChange,
 }: PluginsListProps) {
-  const { theme } = useTheme();
-
-  if (plugins.length === 0) {
-    return (
-      <Box paddingX={1}>
-        <Text color={theme.colors.dim}>
-          No plugins installed. Press &apos;i&apos; to install a plugin.
-        </Text>
-      </Box>
-    );
-  }
-
   return (
-    <Box flexDirection="column">
-      {plugins.map((plugin, index) => {
-        const isSelected = index === selectedIndex;
-        const statusIcon = plugin.enabled ? "●" : "○";
-        const statusColor = plugin.enabled
-          ? theme.colors.success
-          : theme.colors.dim;
-
-        return (
-          <Box
-            key={plugin.manifest.id}
-            paddingX={1}
-          >
-            <Text
-              backgroundColor={isSelected ? theme.colors.primary : undefined}
-              color={isSelected ? theme.colors.background : theme.colors.text}
-              bold={isSelected}
-            >
-              <Text color={isSelected ? undefined : statusColor}>
-                {statusIcon}
-              </Text>{" "}
-              {plugin.manifest.name}
-              <Text color={isSelected ? undefined : theme.colors.dim}>
-                {" "}
-                v{plugin.manifest.version}
-              </Text>
-            </Text>
-          </Box>
-        );
-      })}
-    </Box>
+    <ScrollList
+      items={plugins}
+      selectedIndex={selectedIndex}
+      onVisibleRowsChange={onVisibleRowsChange}
+      getKey={plugin => plugin.manifest.id}
+      emptyText="  No plugins installed. Press i to install one."
+      renderItem={(plugin, _index, selected) => (
+        <MenuRow
+          selected={selected}
+          icon={plugin.enabled ? "●" : "○"}
+          label={plugin.manifest.name}
+          detail={`v${plugin.manifest.version}`}
+          trailing={plugin.enabled ? "enabled" : "disabled"}
+          active={plugin.enabled}
+        />
+      )}
+    />
   );
 }

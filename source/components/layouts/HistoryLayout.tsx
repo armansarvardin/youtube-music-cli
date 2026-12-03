@@ -1,20 +1,30 @@
-import { Box, Text } from "ink";
-import { useCallback, useMemo, useState } from "react";
+// History: what was played recently, with the play queue one Tab away.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTerminalSize } from "../../hooks/useTerminalSize.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
 import { useHistory } from "../../stores/history.store.tsx";
-import type { Track } from "../../types/youtube-music.types.ts";
-import { truncate } from "../../utils/format.ts";
+import { formatKeys } from "../../utils/key-labels.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+import TrackRow from "../shell/TrackRow.tsx";
+import SectionTabs from "./SectionTabs.tsx";
 
 const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "short",
-  timeStyle: "short",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
 });
+
+/** How long the first "clear" press waits for the confirming second one. */
+const CLEAR_CONFIRM_MS = 3000;
 
 type FocusPane = "queue" | "history";
 
@@ -27,22 +37,13 @@ function formatTimestamp(iso: string): string {
   return DATE_FORMATTER.format(date);
 }
 
-function trackLabel(track: Track): string {
-  const artists = track.artists
-    ?.map(artist => artist.name)
-    .join(", ")
-    .trim();
-  return artists ? `${track.title} • ${artists}` : track.title;
-}
-
 export default function HistoryLayout() {
-  const { theme } = useTheme();
   const { history } = useHistory();
-  const { columns, rows } = useTerminalSize();
   const { dispatch } = useNavigation();
   const {
     state: playerState,
     play,
+    resume,
     addToQueue,
     playNext,
     removeFromQueue,
@@ -50,273 +51,201 @@ export default function HistoryLayout() {
     clearQueue,
   } = usePlayer();
 
-  const [focus, setFocus] = useState<FocusPane>(() =>
-    playerState.queue.length > 0 ? "queue" : "history",
-  );
-  const [queueIndex, setQueueIndex] = useState(0);
-  const [historyIndex, setHistoryIndex] = useState(0);
+  // The queue has a screen of its own, so this one opens on the history.
+  const [focus, setFocus] = useState<FocusPane>("history");
+  const [clearArmed, setClearArmed] = useState(false);
+  const clearTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const queue = playerState.queue;
-  const queuePosition = playerState.queuePosition;
-  const effectiveQueueIndex =
-    queue.length === 0 ? 0 : Math.min(queueIndex, queue.length - 1);
-  const effectiveHistoryIndex =
-    history.length === 0 ? 0 : Math.min(historyIndex, history.length - 1);
+  const playingIndex = playerState.currentTrack
+    ? playerState.queuePosition
+    : -1;
 
-  const maxVisible = Math.max(4, Math.floor((rows - 12) / 2));
-  const titleWidth = Math.max(24, columns - 28);
+  // A track can be in the history many times; only its latest play is
+  // marked as the one playing.
+  const currentVideoId = playerState.currentTrack?.videoId;
+  const playingHistoryIndex = currentVideoId
+    ? history.findIndex(entry => entry.track.videoId === currentVideoId)
+    : -1;
 
-  const queueStart = useMemo(() => {
-    if (queue.length === 0) return 0;
-    return Math.max(
-      0,
-      Math.min(
-        effectiveQueueIndex - Math.floor(maxVisible / 2),
-        Math.max(0, queue.length - maxVisible),
-      ),
-    );
-  }, [queue.length, effectiveQueueIndex, maxVisible]);
+  // Timestamps share one width so they line up as a column.
+  const timestamps = useMemo(() => {
+    const labels = history.map(entry => formatTimestamp(entry.playedAt));
+    const width = labels.reduce((max, label) => Math.max(max, label.length), 0);
+    return labels.map(label => label.padStart(width));
+  }, [history]);
 
-  const historyStart = useMemo(() => {
-    if (history.length === 0) return 0;
-    return Math.max(
-      0,
-      Math.min(
-        effectiveHistoryIndex - Math.floor(maxVisible / 2),
-        Math.max(0, history.length - maxVisible),
-      ),
-    );
-  }, [history.length, effectiveHistoryIndex, maxVisible]);
-
-  const navigateUp = useCallback(() => {
-    if (focus === "queue") {
-      setQueueIndex(prev => Math.max(0, prev - 1));
-      return;
+  const disarmClear = useCallback(() => {
+    if (clearTimerRef.current) {
+      clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = null;
     }
-    setHistoryIndex(prev => Math.max(0, prev - 1));
-  }, [focus]);
-
-  const navigateDown = useCallback(() => {
-    if (focus === "queue") {
-      setQueueIndex(prev =>
-        queue.length === 0 ? 0 : Math.min(queue.length - 1, prev + 1),
-      );
-      return;
-    }
-    setHistoryIndex(prev =>
-      history.length === 0 ? 0 : Math.min(history.length - 1, prev + 1),
-    );
-  }, [focus, queue.length, history.length]);
-
-  const toggleFocus = useCallback(() => {
-    setFocus(prev => (prev === "queue" ? "history" : "queue"));
+    setClearArmed(false);
   }, []);
 
-  const playSelected = useCallback(() => {
-    if (focus === "queue") {
-      if (!queue[effectiveQueueIndex]) return;
-      setQueuePosition(effectiveQueueIndex);
-      return;
-    }
-    const entry = history[effectiveHistoryIndex];
-    if (entry) {
-      play(entry.track, { clearQueue: false });
-    }
-  }, [
-    focus,
-    queue,
-    effectiveQueueIndex,
-    history,
-    effectiveHistoryIndex,
-    setQueuePosition,
-    play,
-  ]);
-
-  const enqueueSelected = useCallback(() => {
-    if (focus === "history") {
-      const entry = history[effectiveHistoryIndex];
-      if (entry) addToQueue(entry.track);
-      return;
-    }
-    const track = queue[effectiveQueueIndex];
-    if (track) addToQueue(track);
-  }, [
-    focus,
-    history,
-    effectiveHistoryIndex,
-    queue,
-    effectiveQueueIndex,
-    addToQueue,
-  ]);
-
-  const playNextSelected = useCallback(() => {
-    if (focus === "history") {
-      const entry = history[effectiveHistoryIndex];
-      if (entry) playNext(entry.track);
-      return;
-    }
-    const track = queue[effectiveQueueIndex];
-    if (track) playNext(track);
-  }, [
-    focus,
-    history,
-    effectiveHistoryIndex,
-    queue,
-    effectiveQueueIndex,
-    playNext,
-  ]);
-
-  const removeSelected = useCallback(() => {
-    if (focus !== "queue" || queue.length === 0) return;
-    removeFromQueue(effectiveQueueIndex);
-  }, [focus, queue.length, effectiveQueueIndex, removeFromQueue]);
+  useEffect(
+    () => () => {
+      if (clearTimerRef.current) {
+        clearTimeout(clearTimerRef.current);
+      }
+    },
+    [],
+  );
 
   useKeyBinding(resolveKeybinding("BACK"), () => {
     dispatch({ category: "GO_BACK" });
   });
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
-  useKeyBinding(resolveKeybinding("SELECT"), playSelected);
+
+  const historyNav = useListNavigation(history.length, {
+    enabled: focus === "history",
+    onSelect: index => {
+      const entry = history[index];
+      if (entry) {
+        play(entry.track, { clearQueue: false });
+      }
+    },
+  });
+
+  const queueNav = useListNavigation(queue.length, {
+    enabled: focus === "queue",
+    initialIndex: Math.max(0, playingIndex),
+    onSelect: index => {
+      if (!queue[index]) return;
+      setQueuePosition(index);
+      // Choosing a track means "play this", even if playback was paused.
+      if (!playerState.isPlaying) {
+        resume();
+      }
+    },
+  });
+
+  const toggleFocus = useCallback(() => {
+    disarmClear();
+    setFocus(prev => (prev === "queue" ? "history" : "queue"));
+  }, [disarmClear]);
+
+  const selectedTrack =
+    focus === "history"
+      ? history[historyNav.selectedIndex]?.track
+      : queue[queueNav.selectedIndex];
+
+  const enqueueSelected = useCallback(() => {
+    if (selectedTrack) addToQueue(selectedTrack);
+  }, [selectedTrack, addToQueue]);
+
+  const playNextSelected = useCallback(() => {
+    if (selectedTrack) playNext(selectedTrack);
+  }, [selectedTrack, playNext]);
+
+  const removeSelected = useCallback(() => {
+    if (focus !== "queue" || queue.length === 0) return;
+    removeFromQueue(queueNav.selectedIndex);
+  }, [focus, queue.length, queueNav.selectedIndex, removeFromQueue]);
+
+  // Clearing drops the whole queue and stops playback, so it takes two
+  // presses: the first one only asks.
+  const clearSelected = useCallback(() => {
+    if (focus !== "queue" || queue.length === 0) return;
+    if (!clearArmed) {
+      setClearArmed(true);
+      clearTimerRef.current = setTimeout(disarmClear, CLEAR_CONFIRM_MS);
+      return;
+    }
+    disarmClear();
+    clearQueue();
+  }, [focus, queue.length, clearArmed, disarmClear, clearQueue]);
+
   useKeyBinding(["tab"], toggleFocus);
   useKeyBinding(resolveKeybinding("ADD_TO_QUEUE"), enqueueSelected);
   useKeyBinding(resolveKeybinding("PLAY_NEXT"), playNextSelected);
   useKeyBinding(["d", "delete", "backspace"], removeSelected);
-  useKeyBinding(["c"], () => {
-    if (focus === "queue") clearQueue();
-  });
+  useKeyBinding(["c"], clearSelected);
+
+  const selectKey = formatKeys(resolveKeybinding("SELECT"));
+  const queueKey = formatKeys(resolveKeybinding("ADD_TO_QUEUE"));
+  const nextKey = formatKeys(resolveKeybinding("PLAY_NEXT"));
+  const hints: readonly Hint[] =
+    focus === "history"
+      ? [
+          [selectKey, "Play"],
+          [queueKey, "Queue"],
+          [nextKey, "Next up"],
+          ["Tab", "Show queue"],
+        ]
+      : [
+          [selectKey, "Play"],
+          ["d", "Remove"],
+          ["c", clearArmed ? "Again to clear" : "Clear"],
+          ["Tab", "Show history"],
+        ];
+
+  const count = focus === "history" ? history.length : queue.length;
+  const position =
+    (focus === "history" ? historyNav.selectedIndex : queueNav.selectedIndex) +
+    1;
+  const positionWidth = String(queue.length).length;
 
   return (
-    <Box
-      flexDirection="column"
-      paddingX={1}
-      flexGrow={1}
+    <Screen
+      title="History"
+      meta={count > 0 ? `${position}/${count}` : "empty"}
+      hints={hints}
     >
-      <Box marginBottom={0}>
-        <Text
-          color={theme.colors.primary}
-          bold
-        >
-          Queue & History
-        </Text>
-        <Text color={theme.colors.dim}>
-          {" "}
-          · Tab switch · saved across restarts
-        </Text>
-      </Box>
-
-      <Box
-        flexDirection="column"
-        marginBottom={0}
-      >
-        <Text
-          bold
-          color={
-            focus === "queue" ? theme.colors.primary : theme.colors.secondary
-          }
-        >
-          {focus === "queue" ? "> " : "  "}Playback Queue ({queue.length})
-          {queue.length > 0 ? ` · #${queuePosition + 1} playing` : ""}
-        </Text>
-
-        {queue.length === 0 ? (
-          <Text color={theme.colors.dim}> Queue empty — W/Y from search</Text>
+      <SectionTabs
+        titles={[
+          `Recently played (${history.length})`,
+          `Queue (${queue.length})`,
+        ]}
+        activeIndex={focus === "history" ? 0 : 1}
+      />
+      {clearArmed ? (
+        <Notice kind="warning">
+          Press c again to clear all {queue.length} tracks from the queue.
+        </Notice>
+      ) : null}
+      {focus === "history" ? (
+        history.length === 0 ? (
+          <Notice>No listening history yet.</Notice>
         ) : (
-          <Box
-            flexDirection="column"
-            height={maxVisible}
-            overflow="hidden"
-            contentOffsetY={queueStart}
-            flexShrink={0}
-          >
-            {queue.map((track, index) => {
-              const isSelected =
-                focus === "queue" && index === effectiveQueueIndex;
-              const isCurrent = index === queuePosition;
-              const prefix = isCurrent ? "▶" : isSelected ? ">" : " ";
-              return (
-                <Box
-                  key={`q-${track.videoId}-${index}`}
-                  flexShrink={0}
-                >
-                  <Text
-                    bold={isSelected || isCurrent}
-                    color={
-                      isCurrent
-                        ? theme.colors.success
-                        : isSelected
-                          ? theme.colors.primary
-                          : theme.colors.text
-                    }
-                  >
-                    {prefix} {String(index + 1).padStart(2)}{" "}
-                    {truncate(trackLabel(track), titleWidth)}
-                  </Text>
-                </Box>
-              );
-            })}
-          </Box>
-        )}
-      </Box>
-
-      <Box
-        flexDirection="column"
-        marginTop={1}
-      >
-        <Text
-          bold
-          color={
-            focus === "history" ? theme.colors.primary : theme.colors.secondary
-          }
-        >
-          {focus === "history" ? "> " : "  "}Recently Played ({history.length})
-        </Text>
-
-        {history.length === 0 ? (
-          <Text color={theme.colors.dim}> No listening history yet.</Text>
-        ) : (
-          <Box
-            flexDirection="column"
-            height={maxVisible}
-            overflow="hidden"
-            contentOffsetY={historyStart}
-            flexShrink={0}
-          >
-            {history.map((entry, index) => {
-              const isSelected =
-                focus === "history" && index === effectiveHistoryIndex;
-              const prefix = isSelected ? ">" : " ";
-              return (
-                <Box
-                  key={`${entry.playedAt}-${entry.track.videoId}-${index}`}
-                  flexShrink={0}
-                >
-                  <Text
-                    bold={isSelected}
-                    color={isSelected ? theme.colors.primary : theme.colors.dim}
-                  >
-                    {prefix} {formatTimestamp(entry.playedAt)}{" "}
-                  </Text>
-                  <Text
-                    bold={isSelected}
-                    color={
-                      isSelected ? theme.colors.primary : theme.colors.text
-                    }
-                  >
-                    {truncate(trackLabel(entry.track), titleWidth - 14)}
-                  </Text>
-                </Box>
-              );
-            })}
-          </Box>
-        )}
-      </Box>
-
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>
-          [↑↓] Select · [Enter] Play · [W] Queue · [Y] Play next · [D] Remove
-          queue · [C] Clear · [Tab] Pane · [Esc] Back
-        </Text>
-      </Box>
-    </Box>
+          <ScrollList
+            items={history}
+            selectedIndex={historyNav.selectedIndex}
+            onVisibleRowsChange={historyNav.setPageRows}
+            getKey={(entry, index) =>
+              `${entry.playedAt}-${entry.track.videoId}-${index}`
+            }
+            renderItem={(entry, index, selected) => (
+              <TrackRow
+                track={entry.track}
+                selected={selected}
+                playing={index === playingHistoryIndex}
+                trailing={timestamps[index]}
+              />
+            )}
+          />
+        )
+      ) : queue.length === 0 ? (
+        <Notice>
+          The queue is empty. Add tracks with {queueKey} or {nextKey} from any
+          list.
+        </Notice>
+      ) : (
+        <ScrollList
+          items={queue}
+          selectedIndex={queueNav.selectedIndex}
+          onVisibleRowsChange={queueNav.setPageRows}
+          getKey={(track, index) => `q-${track.videoId}-${index}`}
+          renderItem={(track, index, selected) => (
+            <TrackRow
+              track={track}
+              selected={selected}
+              position={index + 1}
+              positionWidth={positionWidth}
+              playing={index === playingIndex}
+            />
+          )}
+        />
+      )}
+    </Screen>
   );
 }

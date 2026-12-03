@@ -15,6 +15,10 @@ type Props = {
   positionWidth?: number;
   playing?: boolean;
   favorite?: boolean;
+  /** Dim text after the title instead of the album (e.g. "played 2h ago"). */
+  detail?: string;
+  /** Short dim text before the duration (e.g. a play count or "LOCAL"). */
+  trailing?: string;
 };
 
 export default function TrackRow({
@@ -24,10 +28,13 @@ export default function TrackRow({
   positionWidth = 0,
   playing = false,
   favorite = false,
+  detail,
+  trailing,
 }: Props) {
   const { theme } = useTheme();
   const artists = track.artists?.map(artist => artist.name).join(", ");
   const title = artists ? `${artists} - ${track.title}` : track.title;
+  const secondary = detail ?? track.album?.name;
   const titleColor = playing
     ? theme.colors.accent
     : selected
@@ -67,13 +74,13 @@ export default function TrackRow({
           wrap="truncate-end"
         >
           {title}
-          {track.album?.name ? (
+          {secondary ? (
             <Text
               bold={false}
               color={theme.colors.dim}
             >
               {" "}
-              · {track.album.name}
+              · {secondary}
             </Text>
           ) : null}
         </Text>
@@ -82,6 +89,7 @@ export default function TrackRow({
         {favorite ? (
           <Text color={theme.colors.error}> {ICONS.HEART}</Text>
         ) : null}
+        {trailing ? <Text color={theme.colors.dim}> {trailing}</Text> : null}
         {track.duration ? (
           <Text color={theme.colors.dim}> {formatTime(track.duration)}</Text>
         ) : null}

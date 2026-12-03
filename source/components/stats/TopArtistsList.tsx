@@ -1,64 +1,45 @@
-import { Box, Text } from "ink";
+// Most played artists, each with a bar scaled to the top one.
+import { Box } from "ink";
 
-import { useTheme } from "../../hooks/useTheme.ts";
 import type { TopArtist } from "../../types/stats.types.ts";
+import Notice from "../shell/Notice.tsx";
+import SectionHeader from "../shell/SectionHeader.tsx";
+import BarRow from "./BarRow.tsx";
+import { getBarWidth } from "./TopTracksList.tsx";
 
 type Props = {
   artists: TopArtist[];
+  /** How many artists there is room for. */
+  maxRows: number;
+  /** Width of the column this list is drawn in. */
+  width: number;
 };
 
-export default function TopArtistsList({ artists }: Props) {
-  const { theme } = useTheme();
-
-  if (artists.length === 0) {
-    return (
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>No artist data yet.</Text>
-      </Box>
-    );
-  }
-
+export default function TopArtistsList({ artists, maxRows, width }: Props) {
+  const visible = artists.slice(0, Math.max(0, maxRows));
   const maxPlayCount = artists[0]?.playCount ?? 1;
+  const countWidth = String(maxPlayCount).length;
 
   return (
     <Box
       flexDirection="column"
-      marginTop={1}
+      flexShrink={0}
     >
-      <Text
-        color={theme.colors.primary}
-        bold
-      >
-        Top Artists
-      </Text>
-      {artists.map((artist, index) => {
-        const barWidth = Math.max(
-          1,
-          Math.round((artist.playCount / maxPlayCount) * 15),
-        );
-        const bar = "█".repeat(barWidth);
-        return (
-          <Box
-            key={artist.name}
-            flexDirection="row"
-            gap={1}
-          >
-            <Text color={theme.colors.dim}>
-              {String(index + 1).padStart(2, " ")}.
-            </Text>
-            <Text
-              color={theme.colors.text}
-              bold
-            >
-              {artist.name}
-            </Text>
-            <Text color={theme.colors.secondary}>{bar}</Text>
-            <Text color={theme.colors.dim}>
-              {artist.playCount} plays • {artist.uniqueTracks} tracks
-            </Text>
-          </Box>
-        );
-      })}
+      <SectionHeader title="Top Artists" />
+      {artists.length === 0 ? <Notice>No artist data yet.</Notice> : null}
+      {visible.map((artist, index) => (
+        <BarRow
+          key={artist.name}
+          position={index + 1}
+          positionWidth={String(visible.length).length}
+          label={artist.name}
+          detail={`${artist.uniqueTracks} ${artist.uniqueTracks === 1 ? "track" : "tracks"}`}
+          value={artist.playCount}
+          max={maxPlayCount}
+          barWidth={getBarWidth(width)}
+          trailing={`${String(artist.playCount).padStart(countWidth)} ${artist.playCount === 1 ? "play " : "plays"}`}
+        />
+      ))}
     </Box>
   );
 }

@@ -1,12 +1,14 @@
-import { Box, Text } from "ink";
-import TextInput from "ink-text-input";
+// Internet radio: favorites, the built-in stations and Radio Browser results
+// in one list, with a filter and a country switch.
+import { Text } from "ink";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useKeyboardBlocker } from "../../hooks/useKeyboardBlocker.tsx";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTerminalSize } from "../../hooks/useTerminalSize.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
 import {
   getRadioFavorites,
@@ -14,7 +16,6 @@ import {
   toggleRadioFavorite,
 } from "../../services/radio-stations/radio-favorites.service.ts";
 import {
-  flattenRadioStations,
   getBuiltinStations,
   loadBrowseStations,
   loadRandomStation,
@@ -22,13 +23,22 @@ import {
 } from "../../services/radio-stations/radio-stations.service.ts";
 import type { RadioStation } from "../../types/radio-station.types.ts";
 import { RADIO_COUNTRY_OPTIONS } from "../../types/radio-station.types.ts";
-import { truncate } from "../../utils/format.ts";
+import { ICONS } from "../../utils/icons.ts";
+import { formatKeys } from "../../utils/key-labels.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import InputLine from "../shell/InputLine.tsx";
+import MenuRow from "../shell/MenuRow.tsx";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
 
 type ListMode = "browse" | "search";
 
+// Only stations can be selected; the other rows give the list its sections.
 type ListRow =
   | { kind: "header"; id: string; label: string }
+  | { kind: "spacer"; id: string }
+  | { kind: "note"; id: string; label: string }
   | { kind: "station"; id: string; station: RadioStation };
 
 function buildRows(
@@ -36,12 +46,19 @@ function buildRows(
   builtins: readonly RadioStation[],
   remote: RadioStation[],
   remoteLabel: string,
+  emptyRemoteNote: string | null,
 ): ListRow[] {
   const rows: ListRow[] = [];
   const favoriteIds = new Set(favorites.map(station => station.id));
+  const startSection = (id: string, label: string) => {
+    if (rows.length > 0) {
+      rows.push({ kind: "spacer", id: `gap-${id}` });
+    }
+    rows.push({ kind: "header", id: `hdr-${id}`, label });
+  };
 
   if (favorites.length > 0) {
-    rows.push({ kind: "header", id: "hdr-fav", label: "Favorites" });
+    startSection("fav", "Favorites");
     for (const station of favorites) {
       rows.push({ kind: "station", id: `fav-${station.id}`, station });
     }
@@ -51,18 +68,19 @@ function buildRows(
     station => !favoriteIds.has(station.id),
   );
   if (localStations.length > 0) {
-    rows.push({ kind: "header", id: "hdr-local", label: "Local" });
+    startSection("local", "Local");
     for (const station of localStations) {
       rows.push({ kind: "station", id: station.id, station });
     }
   }
 
-  rows.push({ kind: "header", id: "hdr-remote", label: remoteLabel });
-  for (const station of remote) {
-    if (favoriteIds.has(station.id)) {
-      continue;
-    }
+  startSection("remote", remoteLabel);
+  const remoteStations = remote.filter(station => !favoriteIds.has(station.id));
+  for (const station of remoteStations) {
     rows.push({ kind: "station", id: station.id, station });
+  }
+  if (remoteStations.length === 0 && emptyRemoteNote) {
+    rows.push({ kind: "note", id: "note-remote", label: emptyRemoteNote });
   }
 
   return rows;
@@ -92,7 +110,6 @@ export default function RadioStationsList() {
   const { theme } = useTheme();
   const { playStream, state: playerState } = usePlayer();
   const { dispatch } = useNavigation();
-  const { columns, rows: termRows } = useTerminalSize();
   const builtins = getBuiltinStations();
 
   const [favorites, setFavorites] = useState<readonly RadioStation[]>(() =>
@@ -106,7 +123,6 @@ export default function RadioStationsList() {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState(0);
 
   useKeyboardBlocker(isSearching);
 
@@ -117,24 +133,55 @@ export default function RadioStationsList() {
     mode === "search" && searchQuery.trim()
       ? `Search: ${searchQuery.trim()}`
       : `Browse · ${country.label}`;
+  const emptyRemoteNote = loading
+    ? "Loading stations…"
+    : error
+      ? null
+      : mode === "search"
+        ? "No stations found"
+        : "No remote stations loaded";
 
   const listRows = useMemo(
-    () => buildRows(favorites, builtins, remote, remoteLabel),
-    [favorites, builtins, remote, remoteLabel],
+    () => buildRows(favorites, builtins, remote, remoteLabel, emptyRemoteNote),
+    [favorites, builtins, remote, remoteLabel, emptyRemoteNote],
   );
 
-  const stations = useMemo(
-    () => flattenRadioStations({ favorites, builtins, remote }),
-    [favorites, builtins, remote],
-  );
-
-  const selectableIndexes = useMemo(
+  // Row index of every station, in list order: the cursor moves over these.
+  const stationRowIndexes = useMemo(
     () =>
       listRows
         .map((row, index) => (row.kind === "station" ? index : -1))
         .filter(index => index >= 0),
     [listRows],
   );
+
+  const stationAt = useCallback(
+    (position: number): RadioStation | null => {
+      const row = listRows[stationRowIndexes[position] ?? -1];
+      return row?.kind === "station" ? row.station : null;
+    },
+    [listRows, stationRowIndexes],
+  );
+
+  const playAt = useCallback(
+    (position: number) => {
+      const station = stationAt(position);
+      if (station) {
+        playStream(station);
+      }
+    },
+    [stationAt, playStream],
+  );
+
+  const {
+    selectedIndex: stationPosition,
+    setSelectedIndex: setStationPosition,
+    setPageRows,
+  } = useListNavigation(stationRowIndexes.length, {
+    enabled: !isSearching,
+    onSelect: playAt,
+  });
+  const selectedRowIndex = stationRowIndexes[stationPosition] ?? 0;
 
   const loadBrowse = useCallback(async (countrycode: string) => {
     setLoading(true);
@@ -205,52 +252,6 @@ export default function RadioStationsList() {
     };
   }, [country.code]);
 
-  const effectiveSelectedIndex = useMemo(() => {
-    if (selectableIndexes.length === 0) {
-      return 0;
-    }
-
-    if (selectableIndexes.includes(selectedIndex)) {
-      return selectedIndex;
-    }
-
-    return selectableIndexes[0] ?? 0;
-  }, [selectableIndexes, selectedIndex]);
-
-  const moveSelection = useCallback(
-    (direction: -1 | 1) => {
-      if (selectableIndexes.length === 0) {
-        return;
-      }
-
-      const currentPos = selectableIndexes.indexOf(effectiveSelectedIndex);
-      const nextPos =
-        currentPos === -1
-          ? 0
-          : Math.max(
-              0,
-              Math.min(selectableIndexes.length - 1, currentPos + direction),
-            );
-      setSelectedIndex(selectableIndexes[nextPos] ?? 0);
-    },
-    [selectableIndexes, effectiveSelectedIndex],
-  );
-
-  const navigateUp = useCallback(() => {
-    moveSelection(-1);
-  }, [moveSelection]);
-
-  const navigateDown = useCallback(() => {
-    moveSelection(1);
-  }, [moveSelection]);
-
-  const playSelected = useCallback(() => {
-    const row = listRows[effectiveSelectedIndex];
-    if (row?.kind === "station") {
-      playStream(row.station);
-    }
-  }, [listRows, effectiveSelectedIndex, playStream]);
-
   const goBack = useCallback(() => {
     if (isSearching) {
       setIsSearching(false);
@@ -285,17 +286,29 @@ export default function RadioStationsList() {
     setStatus(`Searching “${query}”…`);
     try {
       const list = await loadSearchStations(query);
+      const currentFavorites = getRadioFavorites();
+      const favoriteIds = new Set(currentFavorites.map(station => station.id));
       setRemote(list.remote);
       setMode("search");
-      setFavorites(getRadioFavorites());
+      setFavorites(currentFavorites);
       setStatus(`${list.remote.length} results for “${query}”`);
-      setSelectedIndex(0);
+      // Put the cursor on the first result, which sits below the favorites
+      // and the built-in stations.
+      const hasResults = list.remote.some(
+        station => !favoriteIds.has(station.id),
+      );
+      setStationPosition(
+        hasResults
+          ? currentFavorites.length +
+              builtins.filter(station => !favoriteIds.has(station.id)).length
+          : 0,
+      );
     } catch (searchError) {
       setError(friendlyNetworkError(searchError));
     } finally {
       setLoading(false);
     }
-  }, [searchQuery]);
+  }, [builtins, searchQuery, setStationPosition]);
 
   const playRandom = useCallback(async () => {
     setStatus("Picking random station…");
@@ -320,27 +333,24 @@ export default function RadioStationsList() {
     }
 
     setCountryIndex(prev => (prev + 1) % RADIO_COUNTRY_OPTIONS.length);
-    setSelectedIndex(0);
-  }, [isSearching, mode]);
+    setStationPosition(0);
+  }, [isSearching, mode, setStationPosition]);
 
   const toggleFavoriteSelected = useCallback(() => {
-    const row = listRows[effectiveSelectedIndex];
-    if (row?.kind !== "station") {
+    const station = stationAt(stationPosition);
+    if (!station) {
       return;
     }
 
-    const added = toggleRadioFavorite(row.station);
+    const added = toggleRadioFavorite(station);
     setFavorites(getRadioFavorites());
     setStatus(
       added
-        ? `Favorited ${row.station.name}`
-        : `Removed ${row.station.name} from favorites`,
+        ? `Favorited ${station.name}`
+        : `Removed ${station.name} from favorites`,
     );
-  }, [listRows, effectiveSelectedIndex]);
+  }, [stationAt, stationPosition]);
 
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
-  useKeyBinding(resolveKeybinding("SELECT"), playSelected);
   useKeyBinding(resolveKeybinding("QUIT"), goBack);
   useKeyBinding(resolveKeybinding("BACK"), goBack, { bypassBlock: true });
   useKeyBinding(resolveKeybinding("SEARCH"), startSearch);
@@ -350,155 +360,113 @@ export default function RadioStationsList() {
   useKeyBinding(["c"], cycleCountry);
   useKeyBinding(["f"], toggleFavoriteSelected);
 
-  const ITEMS_PER_PAGE = Math.max(5, termRows - 16);
-  const startIdx = Math.max(
-    0,
-    Math.min(
-      effectiveSelectedIndex - Math.floor(ITEMS_PER_PAGE / 2),
-      Math.max(0, listRows.length - ITEMS_PER_PAGE),
-    ),
-  );
-  const rowOffset = useMemo(() => {
-    let offset = startIdx;
-    for (let i = 1; i <= startIdx; i++) {
-      if (listRows[i]?.kind === "header") offset += 1;
-    }
-    return offset;
-  }, [listRows, startIdx]);
-
-  const currentLabel =
-    playerState.playbackMode === "stream" && playerState.currentStation
-      ? playerState.currentStation.name
+  const playingId =
+    playerState.playbackMode === "stream"
+      ? (playerState.currentStation?.id ?? null)
       : null;
 
+  const findKey = formatKeys(resolveKeybinding("SEARCH"));
+  const hints: Hint[] = isSearching
+    ? [
+        ["Enter", "Find"],
+        ["Esc", "Cancel"],
+      ]
+    : mode === "search"
+      ? [
+          ["Enter", "Play"],
+          [findKey, "Find"],
+          ["f", "Favorite"],
+          ["r", "Random"],
+          ["Esc", "All stations"],
+        ]
+      : [
+          ["Enter", "Play"],
+          [findKey, "Find"],
+          ["c", "Country"],
+          ["f", "Favorite"],
+          ["r", "Random"],
+        ];
+
+  const scope = mode === "search" ? "search" : country.label;
+  const position =
+    stationRowIndexes.length > 0
+      ? `${stationPosition + 1}/${stationRowIndexes.length}`
+      : "none";
+
   return (
-    <Box
-      flexDirection="column"
-      padding={1}
+    <Screen
+      title="Radio"
+      meta={loading ? `${scope} · loading` : `${scope} · ${position}`}
+      hints={hints}
     >
-      <Box marginBottom={1}>
-        <Text
-          color={theme.colors.accent}
-          bold
-        >
-          📻 Radio Streams ({stations.length})
-        </Text>
-        <Text color={theme.colors.dim}> • </Text>
-        <Text color={theme.colors.dim}>
-          [Enter] Play • [/] Search • [c] Country • [f] Fav • [r] Random •
-          [Esc/q] Back
-        </Text>
-      </Box>
-
-      {currentLabel ? (
-        <Box marginBottom={1}>
-          <Text color={theme.colors.secondary}>
-            Now streaming: {truncate(currentLabel, Math.floor(columns * 0.5))}
-          </Text>
-        </Box>
-      ) : null}
-
       {isSearching ? (
-        <Box marginBottom={1}>
-          <Text color={theme.colors.primary}>Search: </Text>
-          <TextInput
-            value={searchQuery}
-            onChange={setSearchQuery}
-            onSubmit={() => {
-              void submitSearch();
-            }}
-            placeholder="station name…"
-            focus
-          />
-        </Box>
+        <InputLine
+          label="Find"
+          value={searchQuery}
+          onChange={setSearchQuery}
+          onSubmit={() => {
+            void submitSearch();
+          }}
+          placeholder="station name…"
+        />
       ) : null}
+      <ScrollList
+        items={listRows}
+        selectedIndex={selectedRowIndex}
+        onVisibleRowsChange={setPageRows}
+        getKey={row => row.id}
+        renderItem={(row, index) => {
+          if (row.kind === "spacer") {
+            return <Text> </Text>;
+          }
 
-      {loading ? (
-        <Box marginBottom={1}>
-          <Text color={theme.colors.dim}>Loading stations…</Text>
-        </Box>
-      ) : null}
-
-      {error ? (
-        <Box marginBottom={1}>
-          <Text color={theme.colors.error}>{error}</Text>
-        </Box>
-      ) : null}
-
-      {status && !loading ? (
-        <Box marginBottom={1}>
-          <Text color={theme.colors.dim}>{status}</Text>
-        </Box>
-      ) : null}
-
-      <Box
-        flexDirection="column"
-        height={ITEMS_PER_PAGE}
-        overflow="hidden"
-        contentOffsetY={rowOffset}
-        flexShrink={0}
-      >
-        {listRows.map((row, realIndex) => {
           if (row.kind === "header") {
             return (
-              <Box
-                key={row.id}
-                marginTop={realIndex === 0 ? 0 : 1}
-                flexShrink={0}
+              <Text
+                bold
+                color={theme.colors.accent}
+                wrap="truncate-end"
               >
-                <Text
-                  color={theme.colors.accent}
-                  bold
-                >
-                  ── {row.label} ──
-                </Text>
-              </Box>
+                {"  "}
+                {row.label}
+              </Text>
+            );
+          }
+
+          if (row.kind === "note") {
+            return (
+              <Text
+                color={theme.colors.dim}
+                wrap="truncate-end"
+              >
+                {"     "}
+                {row.label}
+              </Text>
             );
           }
 
           const { station } = row;
-          const isSelected = realIndex === effectiveSelectedIndex;
-          const meta = [station.region, station.genre]
-            .filter(Boolean)
-            .join(" · ");
-          const favorited = isRadioFavorite(station.id);
-
+          const isPlaying = station.id === playingId;
           return (
-            <Box
-              key={row.id}
-              flexShrink={0}
-            >
-              <Text
-                color={isSelected ? theme.colors.primary : theme.colors.dim}
-              >
-                {isSelected ? "> " : "  "}
-              </Text>
-              {favorited ? <Text color={theme.colors.accent}>♥ </Text> : null}
-              <Text
-                color={isSelected ? theme.colors.primary : theme.colors.text}
-                bold={isSelected}
-              >
-                {truncate(station.name, Math.floor(columns * 0.45))}
-              </Text>
-              {meta ? (
-                <Text color={theme.colors.dim}>
-                  {" "}
-                  • {truncate(meta, Math.floor(columns * 0.25))}
-                </Text>
-              ) : null}
-              {playerState.currentStation?.id === station.id ? (
-                <Text color={theme.colors.accent}> LIVE</Text>
-              ) : null}
-            </Box>
+            <MenuRow
+              selected={!isSearching && index === selectedRowIndex}
+              icon={isRadioFavorite(station.id) ? ICONS.HEART : ""}
+              label={station.name}
+              detail={
+                [station.region, station.genre].filter(Boolean).join(" · ") ||
+                undefined
+              }
+              active={isPlaying}
+              trailing={isPlaying ? "LIVE" : undefined}
+            />
           );
-        })}
-      </Box>
-
-      {!loading && remote.length === 0 && mode === "browse" && !error ? (
-        <Box marginTop={1}>
-          <Text color={theme.colors.dim}>No remote stations loaded</Text>
-        </Box>
+        }}
+      />
+      {error ? (
+        <Notice kind="error">{error}</Notice>
+      ) : status ? (
+        <Notice>{status}</Notice>
       ) : null}
-    </Box>
+    </Screen>
   );
 }

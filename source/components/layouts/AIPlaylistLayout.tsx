@@ -1,29 +1,41 @@
-// AI Playlist Layout Component
-import { Box, Text } from "ink";
-import TextInput from "ink-text-input";
-import { useCallback, useState } from "react";
+// AI playlist: describe what you want to hear, get a playlist to play or save.
+import { Box } from "ink";
+import { useCallback, useMemo, useState } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
+import { useViewport } from "../../contexts/viewport.context.tsx";
 import {
   type AIPlaylistResult,
   useAIPlaylist,
 } from "../../hooks/use-ai-playlist.ts";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useKeyboardBlocker } from "../../hooks/useKeyboardBlocker.tsx";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
 import { getConfigService } from "../../services/config/config.service.ts";
 import { logger } from "../../services/logger/logger.service.ts";
-import type { NavigationAction } from "../../types/navigation.types.ts";
-import { VIEW } from "../../utils/constants.ts";
+import type { Track } from "../../types/youtube-music.types.ts";
+import { truncate } from "../../utils/format.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import PromptInput from "../ai/PromptInput.tsx";
+import MenuRow from "../shell/MenuRow.tsx";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+import SectionHeader from "../shell/SectionHeader.tsx";
+import TrackRow from "../shell/TrackRow.tsx";
+
+const SAVED_ICON = "≡";
+/** Longest playlist name shown in the heading above the results. */
+const HEADING_NAME_WIDTH = 32;
 
 type Phase = "input" | "generating" | "results";
 
 export default function AIPlaylistLayout() {
-  const { theme } = useTheme();
   const { dispatch } = useNavigation();
-  const { play, setQueue } = usePlayer();
+  const { state: player, play, setQueue } = usePlayer();
+  const viewport = useViewport();
   const configService = getConfigService();
   const { generatePlaylist, savePlaylist, loadPlaylists } = useAIPlaylist();
 
@@ -42,7 +54,23 @@ export default function AIPlaylistLayout() {
       trackCount: p.tracks.length,
     }));
   });
-  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  // The results are shown as tracks; ones the search could not match keep
+  // their "search:" id and cannot be played.
+  const resultTracks = useMemo<Track[]>(
+    () =>
+      (generatedPlaylist?.tracks ?? []).map(track => ({
+        videoId: track.videoId,
+        title: track.title,
+        artists: track.artists.map(name => ({ name, artistId: "" })),
+        duration: track.duration,
+      })),
+    [generatedPlaylist],
+  );
+  const { selectedIndex, setSelectedIndex, setPageRows } = useListNavigation(
+    resultTracks.length,
+    { enabled: phase === "results" },
+  );
 
   const llmEnabled = configService.getLLMEnabled();
   function refreshSavedPlaylists() {
@@ -176,12 +204,13 @@ export default function AIPlaylistLayout() {
     handleRerun();
   }
 
-  const navigateHome = useCallback(() => {
-    const action: NavigationAction = { category: "NAVIGATE", view: VIEW.HOME };
-    dispatch(action);
+  // Esc leaves the way it came. (It used to jump to Browse, which put this
+  // screen on the back stack: q then led straight back into the prompt.)
+  const goBack = useCallback(() => {
+    dispatch({ category: "GO_BACK" });
   }, [dispatch]);
 
-  useKeyBinding(resolveKeybinding("BACK"), navigateHome);
+  useKeyBinding(resolveKeybinding("BACK"), goBack);
 
   useKeyBinding(resolveKeybinding("SELECT"), () => {
     if (phase === "input") handleGenerate();
@@ -192,217 +221,114 @@ export default function AIPlaylistLayout() {
   useKeyBinding(["r"], handleRerun);
   useKeyBinding(["a"], handleModify);
 
-  const shortcuts =
-    phase === "input"
-      ? [
-          { key: "Enter", desc: "Generate" },
-          { key: "Esc", desc: "Back" },
-        ]
-      : phase === "generating"
-        ? [{ key: "Esc", desc: "Back (after generation)" }]
-        : [
-            { key: "Enter", desc: "Play" },
-            { key: "s", desc: "Save" },
-            { key: "r", desc: "Rerun" },
-            { key: "a", desc: "Modify" },
-            { key: "Esc", desc: "Back" },
-          ];
+  if (phase === "results" && generatedPlaylist) {
+    const hints: Hint[] = [
+      ["Enter", "Play all"],
+      ["s", "Save"],
+      ["r", "New prompt"],
+    ];
+    const positionWidth = String(resultTracks.length).length;
 
-  const { colors } = theme;
+    return (
+      <Screen
+        title="AI Playlist"
+        meta={`${truncate(generatedPlaylist.playlist.name, HEADING_NAME_WIDTH)} · ${
+          selectedIndex + 1
+        }/${resultTracks.length}`}
+        hints={hints}
+      >
+        <ScrollList
+          items={resultTracks}
+          selectedIndex={selectedIndex}
+          onVisibleRowsChange={setPageRows}
+          getKey={(track, index) => `${track.videoId}-${index}`}
+          renderItem={(track, index, selected) => (
+            <TrackRow
+              track={track}
+              selected={selected}
+              position={index + 1}
+              positionWidth={positionWidth}
+              playing={player.currentTrack?.videoId === track.videoId}
+              trailing={
+                track.videoId.startsWith("search:") ? "no match" : undefined
+              }
+            />
+          )}
+        />
+        {error ? <Notice kind="error">{error}</Notice> : null}
+      </Screen>
+    );
+  }
+
+  if (phase === "generating") {
+    return (
+      <Screen
+        title="AI Playlist"
+        meta="generating"
+        hints={[]}
+      >
+        <Notice>Generating a playlist for "{input.trim()}"...</Notice>
+        <Notice>This may take a few seconds.</Notice>
+      </Screen>
+    );
+  }
 
   return (
-    <Box
-      flexDirection="column"
-      height="100%"
+    <Screen
+      title="AI Playlist"
+      meta={llmEnabled ? "describe it" : "AI is off"}
+      hints={[
+        ["Enter", "Generate"],
+        ["Esc", "Back"],
+      ]}
     >
-      <Box
-        paddingX={2}
-        paddingY={1}
-        borderStyle="single"
-        borderColor={colors.accent}
-      >
-        <Text
-          color={colors.accent}
-          bold
-        >
-          🤖 AI Playlist Generator
-        </Text>
-      </Box>
-
-      {error && (
-        <Box
-          paddingX={2}
-          marginY={1}
-        >
-          <Text color={colors.error}>⚠ {error}</Text>
-        </Box>
+      <PromptInput
+        label="Prompt"
+        value={input}
+        onChange={setInput}
+        onSubmit={() => {
+          void handleGenerate();
+        }}
+        placeholder="a song, a mood like 'relaxing evening jazz', or a YouTube Music URL"
+        width={viewport?.columns ?? 80}
+      />
+      {error ? (
+        <Notice kind="error">{error}</Notice>
+      ) : llmEnabled ? null : (
+        <Notice kind="warning">
+          AI is not set up yet: turn on AI Assistant in Settings and add an API
+          key.
+        </Notice>
       )}
-
-      {phase === "input" && (
-        <Box
-          flexDirection="column"
-          paddingX={2}
-          paddingY={1}
-        >
-          <Text color={colors.dim}>
-            Enter a song title, track URL, or topic description:
-          </Text>
-          <Box marginTop={1}>
-            <TextInput
-              value={input}
-              onChange={setInput}
-              placeholder="e.g., 'Bohemian Rhapsody', 'relaxing evening jazz', or a YouTube Music URL"
-              onSubmit={handleGenerate}
-            />
-          </Box>
-
-          {savedPlaylists.length > 0 && (
-            <Box
-              marginTop={2}
-              flexDirection="column"
-            >
-              <Text
-                color={colors.accent}
-                bold
-              >
-                📋 Saved AI Playlists:
-              </Text>
-              {savedPlaylists.map((p, i) => (
-                <Box
-                  key={p.id}
-                  flexDirection="row"
-                  marginTop={1}
-                >
-                  <Text
-                    color={i === selectedIndex ? colors.accent : colors.text}
-                  >
-                    {i === selectedIndex ? "▸ " : "  "}
-                    {p.name}
-                  </Text>
-                  <Text color={colors.dim}> ({p.trackCount} tracks)</Text>
-                </Box>
-              ))}
-            </Box>
-          )}
-
+      {savedPlaylists.length > 0 ? (
+        <>
           <Box
-            marginTop={2}
-            flexDirection="row"
-            flexWrap="wrap"
-          >
-            {shortcuts.map((s, i) => (
-              <Box
-                key={i}
-                marginRight={3}
-                marginBottom={1}
-              >
-                <Text color={colors.accent}>{s.key}</Text>
-                <Text color={colors.dim}> {s.desc}</Text>
-              </Box>
-            ))}
-          </Box>
-        </Box>
-      )}
-
-      {phase === "generating" && (
-        <Box
-          flexDirection="column"
-          paddingX={2}
-          paddingY={1}
-        >
-          <Box
-            marginTop={2}
-            flexDirection="column"
-            alignItems="center"
-          >
-            <Text
-              color={colors.accent}
-              bold
-            >
-              🎵 Generating playlist...
-            </Text>
-            <Box marginTop={1}>
-              <Text color={colors.dim}>" {input} "</Text>
-            </Box>
-            <Box marginTop={2}>
-              <Text color={colors.dim}>This may take a few seconds...</Text>
-            </Box>
-          </Box>
-        </Box>
-      )}
-
-      {phase === "results" && generatedPlaylist && (
-        <Box
-          flexDirection="column"
-          paddingX={2}
-          paddingY={1}
-        >
-          <Box
-            flexDirection="row"
-            marginBottom={1}
-          >
-            <Text
-              color={colors.accent}
-              bold
-            >
-              {generatedPlaylist.playlist.name}
-            </Text>
-            <Box marginLeft={2}>
-              <Text color={colors.dim}>
-                ({generatedPlaylist.tracks.length} tracks)
-              </Text>
-            </Box>
-          </Box>
-
-          <Box flexDirection="column">
-            {generatedPlaylist.tracks.slice(0, 20).map((track, i) => (
-              <Box
-                key={track.videoId}
-                flexDirection="row"
-                marginBottom={1}
-                backgroundColor={
-                  i === selectedIndex ? colors.secondary : undefined
+            height={1}
+            flexShrink={0}
+          />
+          <SectionHeader
+            title="Saved"
+            meta={String(savedPlaylists.length)}
+          />
+          <ScrollList
+            items={savedPlaylists}
+            selectedIndex={0}
+            getKey={playlist => playlist.id}
+            renderItem={playlist => (
+              <MenuRow
+                selected={false}
+                icon={SAVED_ICON}
+                label={playlist.name}
+                detail={
+                  playlist.trackCount === 1
+                    ? "1 track"
+                    : `${playlist.trackCount} tracks`
                 }
-              >
-                <Box width={3}>
-                  <Text color={colors.dim}>{i + 1}.</Text>
-                </Box>
-                <Text color={i === selectedIndex ? colors.accent : colors.text}>
-                  {track.title}
-                </Text>
-                <Text color={colors.dim}>
-                  {"  "}
-                  {track.artists.join(", ")}
-                </Text>
-              </Box>
-            ))}
-            {generatedPlaylist.tracks.length > 20 && (
-              <Box marginTop={1}>
-                <Text color={colors.dim}>
-                  ... and {generatedPlaylist.tracks.length - 20} more tracks
-                </Text>
-              </Box>
+              />
             )}
-          </Box>
-
-          <Box
-            marginTop={1}
-            flexDirection="row"
-            flexWrap="wrap"
-          >
-            {shortcuts.map((s, i) => (
-              <Box
-                key={i}
-                marginRight={3}
-                marginBottom={1}
-              >
-                <Text color={colors.accent}>{s.key}</Text>
-                <Text color={colors.dim}> {s.desc}</Text>
-              </Box>
-            ))}
-          </Box>
-        </Box>
-      )}
-    </Box>
+          />
+        </>
+      ) : null}
+    </Screen>
   );
 }

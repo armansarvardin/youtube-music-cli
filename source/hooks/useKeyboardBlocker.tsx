@@ -52,6 +52,14 @@ export function useKeyboardBlockContext() {
   return context;
 }
 
+/**
+ * True while a text field has the keyboard, so single-key shortcuts type
+ * text instead of running. Safe to call outside the provider.
+ */
+export function useIsKeyboardBlocked(): boolean {
+  return (useContext(KeyboardBlockContext)?.blockCount ?? 0) > 0;
+}
+
 export function useKeyboardBlocker(shouldBlock: boolean) {
   const { increment, decrement } = useKeyboardBlockContext();
   const blockedRef = useRef(false);
@@ -72,9 +80,4 @@ export function useKeyboardBlocker(shouldBlock: boolean) {
       }
     };
   }, [shouldBlock, increment, decrement]);
-}
-
-export function useIsKeyboardBlocked() {
-  const { blockCount } = useKeyboardBlockContext();
-  return blockCount > 0;
 }

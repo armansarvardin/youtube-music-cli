@@ -1,10 +1,12 @@
+// The signed-in YouTube Music library: liked songs and account playlists.
 import { Box, Text } from "ink";
 import { useCallback, useEffect, useState } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTerminalSize } from "../../hooks/useTerminalSize.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
 import { getAuthService } from "../../services/auth/auth.service.ts";
 import {
@@ -15,27 +17,42 @@ import {
 import { getMusicService } from "../../services/youtube-music/api.ts";
 import type { Track } from "../../types/youtube-music.types.ts";
 import { VIEW } from "../../utils/constants.ts";
-import { formatTime, truncate } from "../../utils/format.ts";
+import { formatKeys } from "../../utils/key-labels.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import MenuRow from "../shell/MenuRow.tsx";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+import TrackRow from "../shell/TrackRow.tsx";
 
 type LibraryPane = "liked" | "playlists";
 
-function artistLabel(track: Track): string {
-  return track.artists
-    .map(artist => artist.name)
-    .filter(Boolean)
-    .join(", ");
+function PaneTab({ active, label }: { active: boolean; label: string }) {
+  const { theme } = useTheme();
+
+  return (
+    <Text
+      bold={active}
+      color={active ? theme.colors.accent : theme.colors.dim}
+    >
+      {active ? `[${label}]` : ` ${label} `}
+    </Text>
+  );
 }
 
 export default function AccountLibraryLayout() {
   const { theme } = useTheme();
   const { dispatch } = useNavigation();
-  const { play, setQueue, addToQueue, playNext } = usePlayer();
-  const { rows, columns } = useTerminalSize();
+  const {
+    state: playerState,
+    play,
+    setQueue,
+    addToQueue,
+    playNext,
+  } = usePlayer();
   const [pane, setPane] = useState<LibraryPane>("liked");
   const [likedSongs, setLikedSongs] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<AccountLibraryPlaylist[]>([]);
-  const [selectedIndex, setSelectedIndex] = useState(0);
   const [signedOut, setSignedOut] = useState(
     () => !getAuthService().getStatus().loggedIn,
   );
@@ -45,7 +62,6 @@ export default function AccountLibraryLayout() {
   const [expandedTracks, setExpandedTracks] = useState<Track[]>([]);
   const [expandedName, setExpandedName] = useState("");
   const [viewingTracks, setViewingTracks] = useState(false);
-  const [trackIndex, setTrackIndex] = useState(0);
   const [loadingTracks, setLoadingTracks] = useState(false);
 
   useEffect(() => {
@@ -88,49 +104,90 @@ export default function AccountLibraryLayout() {
     };
   }, [signedOut]);
 
-  const items = pane === "liked" ? likedSongs : playlists;
-  const itemCount = items.length;
+  const itemCount = pane === "liked" ? likedSongs.length : playlists.length;
 
-  const navigateUp = useCallback(() => {
-    if (viewingTracks) {
-      setTrackIndex(prev => Math.max(0, prev - 1));
-      return;
-    }
-    setSelectedIndex(prev => Math.max(0, prev - 1));
-  }, [viewingTracks]);
+  const playTrackAt = useCallback(
+    (index: number) => {
+      const track = likedSongs[index];
+      if (!track) {
+        return;
+      }
 
-  const navigateDown = useCallback(() => {
-    if (viewingTracks) {
-      setTrackIndex(prev =>
-        Math.min(
-          expandedTracks.length === 0 ? 0 : expandedTracks.length - 1,
-          prev + 1,
-        ),
-      );
-      return;
-    }
-    setSelectedIndex(prev =>
-      Math.min(itemCount === 0 ? 0 : itemCount - 1, prev + 1),
-    );
-  }, [itemCount, viewingTracks, expandedTracks.length]);
+      play(track);
+      setStatus(`Playing ${track.title}`);
+    },
+    [likedSongs, play],
+  );
 
-  const switchPane = useCallback((next: LibraryPane) => {
-    setPane(next);
-    setSelectedIndex(0);
-    setViewingTracks(false);
-    setTrackIndex(0);
-    setStatus(null);
-  }, []);
+  const playPlaylistAt = useCallback(
+    (index: number) => {
+      const playlist = playlists[index];
+      if (!playlist) {
+        return;
+      }
 
-  const playSelectedTrack = useCallback(() => {
-    const track = likedSongs[selectedIndex];
-    if (!track) {
-      return;
-    }
+      setStatus(`Loading "${playlist.name}"...`);
+      void getMusicService()
+        .getPlaylist(playlist.playlistId)
+        .then(loaded => {
+          if (loaded.tracks.length === 0) {
+            setStatus(`No tracks in "${playlist.name}"`);
+            return;
+          }
 
-    play(track);
-    setStatus(`Playing ${track.title}`);
-  }, [likedSongs, play, selectedIndex]);
+          setQueue([...loaded.tracks]);
+          play(loaded.tracks[0]!);
+          setStatus(`Playing "${loaded.name}"`);
+        })
+        .catch((err: unknown) => {
+          setStatus(
+            err instanceof Error
+              ? err.message
+              : `Failed to load "${playlist.name}"`,
+          );
+        });
+    },
+    [play, playlists, setQueue],
+  );
+
+  const playExpandedTrackAt = useCallback(
+    (index: number) => {
+      const track = expandedTracks[index];
+      if (!track) {
+        return;
+      }
+      setQueue([...expandedTracks]);
+      play(track);
+      setStatus(`Playing ${track.title}`);
+    },
+    [expandedTracks, play, setQueue],
+  );
+
+  // Two lists share the screen, one at a time: the pane (liked songs or
+  // playlists) and, on request, the tracks of one playlist.
+  const paneList = useListNavigation(itemCount, {
+    enabled: !signedOut && !viewingTracks,
+    onSelect: pane === "liked" ? playTrackAt : playPlaylistAt,
+  });
+  const trackList = useListNavigation(expandedTracks.length, {
+    enabled: !signedOut && viewingTracks,
+    onSelect: playExpandedTrackAt,
+  });
+  const selectedIndex = paneList.selectedIndex;
+  const trackIndex = trackList.selectedIndex;
+  const setSelectedIndex = paneList.setSelectedIndex;
+  const setTrackIndex = trackList.setSelectedIndex;
+
+  const switchPane = useCallback(
+    (next: LibraryPane) => {
+      setPane(next);
+      setSelectedIndex(0);
+      setViewingTracks(false);
+      setTrackIndex(0);
+      setStatus(null);
+    },
+    [setSelectedIndex, setTrackIndex],
+  );
 
   const enqueueSelectedTrack = useCallback(() => {
     const track = likedSongs[selectedIndex];
@@ -161,44 +218,6 @@ export default function AccountLibraryLayout() {
     play(likedSongs[0]!);
     setStatus(`Playing ${likedSongs.length} liked songs`);
   }, [likedSongs, play, setQueue]);
-
-  const playSelectedPlaylist = useCallback(() => {
-    const playlist = playlists[selectedIndex];
-    if (!playlist) {
-      return;
-    }
-
-    setStatus(`Loading "${playlist.name}"...`);
-    void getMusicService()
-      .getPlaylist(playlist.playlistId)
-      .then(loaded => {
-        if (loaded.tracks.length === 0) {
-          setStatus(`No tracks in "${playlist.name}"`);
-          return;
-        }
-
-        setQueue([...loaded.tracks]);
-        play(loaded.tracks[0]!);
-        setStatus(`Playing "${loaded.name}"`);
-      })
-      .catch((err: unknown) => {
-        setStatus(
-          err instanceof Error
-            ? err.message
-            : `Failed to load "${playlist.name}"`,
-        );
-      });
-  }, [play, playlists, selectedIndex, setQueue]);
-
-  const playExpandedTrack = useCallback(() => {
-    const track = expandedTracks[trackIndex];
-    if (!track) {
-      return;
-    }
-    setQueue([...expandedTracks]);
-    play(track);
-    setStatus(`Playing ${track.title}`);
-  }, [expandedTracks, play, setQueue, trackIndex]);
 
   const enqueueExpandedTrack = useCallback(() => {
     const track = expandedTracks[trackIndex];
@@ -254,7 +273,7 @@ export default function AccountLibraryLayout() {
       .finally(() => {
         setLoadingTracks(false);
       });
-  }, [pane, playlists, selectedIndex, signedOut, viewingTracks]);
+  }, [pane, playlists, selectedIndex, setTrackIndex, signedOut, viewingTracks]);
 
   const goToLogin = useCallback(() => {
     dispatch({ category: "NAVIGATE", view: VIEW.LOGIN });
@@ -267,35 +286,17 @@ export default function AccountLibraryLayout() {
       return;
     }
     dispatch({ category: "GO_BACK" });
-  }, [dispatch, viewingTracks]);
+  }, [dispatch, setTrackIndex, viewingTracks]);
 
   useKeyBinding(resolveKeybinding("BACK"), goBack);
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
   useKeyBinding(["left", "h", "tab"], () => {
     switchPane(pane === "liked" ? "playlists" : "liked");
   });
   useKeyBinding(["right", "l"], () => {
     switchPane(pane === "playlists" ? "liked" : "playlists");
   });
-  useKeyBinding(resolveKeybinding("SELECT"), () => {
-    if (signedOut) {
-      goToLogin();
-      return;
-    }
-
-    if (viewingTracks) {
-      playExpandedTrack();
-      return;
-    }
-
-    if (pane === "liked") {
-      playSelectedTrack();
-      return;
-    }
-
-    playSelectedPlaylist();
-  });
+  // Signed out, Enter opens the sign-in screen (the lists are disabled).
+  useKeyBinding(signedOut ? resolveKeybinding("SELECT") : [], goToLogin);
   useKeyBinding(["t"], togglePlaylistTracks);
   useKeyBinding(resolveKeybinding("ADD_TO_QUEUE"), () => {
     if (viewingTracks) {
@@ -321,204 +322,174 @@ export default function AccountLibraryLayout() {
     }
   });
 
-  const maxWidth = Math.max(20, columns - 8);
-  const listHeight = Math.max(5, rows - 12);
-  const startIdx = Math.max(
-    0,
-    Math.min(
-      selectedIndex - Math.floor(listHeight / 2),
-      Math.max(0, itemCount - listHeight),
-    ),
-  );
-  const visibleItems = items.slice(startIdx, startIdx + listHeight);
+  const queueKey = formatKeys(resolveKeybinding("ADD_TO_QUEUE"));
+  const nextKey = formatKeys(resolveKeybinding("PLAY_NEXT"));
+  const playingId = playerState.currentTrack?.videoId;
+  const statusLine = status ? <Notice>{status}</Notice> : null;
 
   if (viewingTracks) {
-    const trackStart = Math.max(
-      0,
-      Math.min(
-        trackIndex - Math.floor(listHeight / 2),
-        Math.max(0, expandedTracks.length - listHeight),
-      ),
-    );
-    const visibleTracks = expandedTracks.slice(
-      trackStart,
-      trackStart + listHeight,
-    );
+    const count = expandedTracks.length;
+    const hints: readonly Hint[] = [
+      ["Enter", "Play"],
+      [queueKey, "Queue"],
+      [nextKey, "Next"],
+      ["t", "Close"],
+    ];
 
     return (
-      <Box
-        flexDirection="column"
-        padding={1}
-        flexGrow={1}
+      <Screen
+        title="Library"
+        meta={
+          loadingTracks
+            ? "loading"
+            : count > 0
+              ? `${trackIndex + 1}/${count}`
+              : "empty"
+        }
+        hints={hints}
       >
-        <Box marginBottom={1}>
-          <Text
-            color={theme.colors.primary}
-            bold
-          >
-            {truncate(expandedName, Math.max(20, columns - 16))}
-          </Text>
-          <Text color={theme.colors.dim}>
-            {" "}
-            ({expandedTracks.length} tracks)
-          </Text>
-        </Box>
-
-        {loadingTracks ? (
-          <Text color={theme.colors.dim}>Loading tracks...</Text>
-        ) : expandedTracks.length === 0 ? (
-          <Text color={theme.colors.dim}>Playlist is empty</Text>
-        ) : (
-          <Box flexDirection="column">
-            {visibleTracks.map((track, offset) => {
-              const index = trackStart + offset;
-              const selected = index === trackIndex;
-              const artist = track.artists?.[0]?.name ?? "Unknown";
-              const duration = track.duration
-                ? ` · ${formatTime(track.duration)}`
-                : "";
-              const line = truncate(
-                `${track.title} · ${artist}${duration}`,
-                maxWidth,
-              );
-              return (
-                <Text
-                  key={`${track.videoId}-${index}`}
-                  color={selected ? theme.colors.primary : theme.colors.text}
-                  bold={selected}
-                >
-                  {selected ? "> " : "  "}
-                  {line}
-                </Text>
-              );
-            })}
-          </Box>
-        )}
-
         <Box
-          marginTop={1}
-          flexDirection="column"
+          flexShrink={0}
+          height={1}
+          overflow="hidden"
         >
-          {status ? (
-            <Text color={theme.colors.dim}>{status}</Text>
-          ) : (
-            <Text color={theme.colors.dim}>
-              Enter play track · W queue · Y play next · T back · Esc back
+          <Text
+            color={theme.colors.dim}
+            wrap="truncate-end"
+          >
+            {"  "}Playlist{" "}
+            <Text
+              bold
+              color={theme.colors.accent}
+            >
+              {expandedName}
             </Text>
-          )}
+          </Text>
         </Box>
-      </Box>
+        {loadingTracks ? (
+          <Notice>Loading tracks…</Notice>
+        ) : (
+          <ScrollList
+            items={expandedTracks}
+            selectedIndex={trackIndex}
+            onVisibleRowsChange={trackList.setPageRows}
+            getKey={(track, index) => `${track.videoId}-${index}`}
+            emptyText="  This playlist is empty."
+            renderItem={(track, index, selected) => (
+              <TrackRow
+                track={track}
+                selected={selected}
+                position={index + 1}
+                positionWidth={String(count).length}
+                playing={track.videoId === playingId}
+              />
+            )}
+          />
+        )}
+        {statusLine}
+      </Screen>
     );
   }
 
+  const ready = !isLoading && !signedOut && !error;
+  const hints: readonly Hint[] = signedOut
+    ? [["Enter", "Sign in"]]
+    : !ready
+      ? []
+      : pane === "liked"
+        ? [
+            ["Enter", "Play"],
+            [queueKey, "Queue"],
+            [nextKey, "Next"],
+            ["p", "Play all"],
+            ["Tab", "Playlists"],
+          ]
+        : [
+            ["Enter", "Play"],
+            ["t", "Tracks"],
+            ["Tab", "Liked"],
+          ];
+
   return (
-    <Box
-      flexDirection="column"
-      padding={1}
-      flexGrow={1}
+    <Screen
+      title="Library"
+      meta={
+        isLoading
+          ? "loading"
+          : signedOut
+            ? "signed out"
+            : ready && itemCount > 0
+              ? `${selectedIndex + 1}/${itemCount}`
+              : undefined
+      }
+      hints={hints}
     >
-      <Box marginBottom={1}>
-        <Text
-          color={theme.colors.primary}
-          bold
+      {ready ? (
+        <Box
+          flexShrink={0}
+          height={1}
+          overflow="hidden"
         >
-          YouTube Music Library
-        </Text>
-        <Text color={theme.colors.dim}> [Shift+L]</Text>
-      </Box>
-      <Box marginBottom={1}>
-        <Text
-          color={pane === "liked" ? theme.colors.primary : theme.colors.dim}
-          bold={pane === "liked"}
-        >
-          Liked Songs ({likedSongs.length})
-        </Text>
-        <Text color={theme.colors.dim}> · </Text>
-        <Text
-          color={pane === "playlists" ? theme.colors.primary : theme.colors.dim}
-          bold={pane === "playlists"}
-        >
-          Playlists ({playlists.length})
-        </Text>
-        <Text color={theme.colors.dim}> Tab/←→ switch</Text>
-      </Box>
+          <Text wrap="truncate-end">
+            <Text color={theme.colors.dim}>{"  "}Show </Text>
+            <PaneTab
+              active={pane === "liked"}
+              label={`Liked Songs ${likedSongs.length}`}
+            />
+            <PaneTab
+              active={pane === "playlists"}
+              label={`Playlists ${playlists.length}`}
+            />
+            <Text color={theme.colors.dim}> Tab</Text>
+          </Text>
+        </Box>
+      ) : null}
 
       {isLoading ? (
-        <Text color={theme.colors.dim}>Loading account library...</Text>
+        <Notice>Loading your library…</Notice>
       ) : signedOut ? (
-        <Box flexDirection="column">
-          <Text color={theme.colors.warning}>{SIGNED_OUT_LIBRARY_MESSAGE}</Text>
-          <Text color={theme.colors.dim}>
-            Press Enter to open Login, or run ymc login.
-          </Text>
-        </Box>
+        <>
+          <Notice kind="warning">{SIGNED_OUT_LIBRARY_MESSAGE}</Notice>
+          <Notice>Press Enter to sign in, or run ymc login.</Notice>
+        </>
       ) : error ? (
-        <Text color={theme.colors.error}>{error}</Text>
-      ) : itemCount === 0 ? (
-        <Text color={theme.colors.dim}>
-          {pane === "liked"
-            ? "No liked songs on this account yet."
-            : "No account playlists found."}
-        </Text>
+        <Notice kind="error">{error}</Notice>
       ) : pane === "liked" ? (
-        <Box flexDirection="column">
-          {(visibleItems as Track[]).map((track, offset) => {
-            const index = startIdx + offset;
-            const selected = index === selectedIndex;
-            const line = truncate(
-              `${track.title} · ${artistLabel(track) || "Unknown"}`,
-              maxWidth,
-            );
-            return (
-              <Text
-                key={`${track.videoId}-${index}`}
-                color={selected ? theme.colors.primary : theme.colors.text}
-                bold={selected}
-              >
-                {selected ? "> " : "  "}
-                {line}
-              </Text>
-            );
-          })}
-        </Box>
-      ) : (
-        <Box flexDirection="column">
-          {(visibleItems as AccountLibraryPlaylist[]).map(
-            (playlist, offset) => {
-              const index = startIdx + offset;
-              const selected = index === selectedIndex;
-              const count =
-                typeof playlist.trackCount === "number"
-                  ? ` (${playlist.trackCount})`
-                  : "";
-              const line = truncate(`${playlist.name}${count}`, maxWidth);
-              return (
-                <Text
-                  key={`${playlist.playlistId}-${index}`}
-                  color={selected ? theme.colors.primary : theme.colors.text}
-                  bold={selected}
-                >
-                  {selected ? "> " : "  "}
-                  {line}
-                </Text>
-              );
-            },
+        <ScrollList
+          items={likedSongs}
+          selectedIndex={selectedIndex}
+          onVisibleRowsChange={paneList.setPageRows}
+          getKey={(track, index) => `${track.videoId}-${index}`}
+          emptyText="  No liked songs on this account yet."
+          renderItem={(track, _index, selected) => (
+            <TrackRow
+              track={track}
+              selected={selected}
+              playing={track.videoId === playingId}
+            />
           )}
-        </Box>
-      )}
-
-      {status ? (
-        <Box marginTop={1}>
-          <Text color={theme.colors.dim}>{status}</Text>
-        </Box>
+        />
       ) : (
-        <Box marginTop={1}>
-          <Text color={theme.colors.dim}>
-            Enter play · W queue · Y play next · T tracks · P play all liked ·
-            Esc back
-          </Text>
-        </Box>
+        <ScrollList
+          items={playlists}
+          selectedIndex={selectedIndex}
+          onVisibleRowsChange={paneList.setPageRows}
+          getKey={(playlist, index) => `${playlist.playlistId}-${index}`}
+          emptyText="  No account playlists found."
+          renderItem={(playlist, _index, selected) => (
+            <MenuRow
+              selected={selected}
+              label={playlist.name}
+              trailing={
+                typeof playlist.trackCount === "number"
+                  ? `${playlist.trackCount} tracks`
+                  : undefined
+              }
+            />
+          )}
+        />
       )}
-    </Box>
+      {statusLine}
+    </Screen>
   );
 }

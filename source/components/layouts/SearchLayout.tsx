@@ -1,5 +1,5 @@
+// Search view: the query, its type and filters, then the results.
 import { Box, Text } from "ink";
-import TextInput from "ink-text-input";
 import React, {
   useCallback,
   useEffect,
@@ -8,9 +8,10 @@ import React, {
   useState,
 } from "react";
 
+import { type Hint, useViewHints } from "../../contexts/hints.context.tsx";
+import { useViewport } from "../../contexts/viewport.context.tsx";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useKeyboardBlocker } from "../../hooks/useKeyboardBlocker.tsx";
-// Search view layout
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
 import { useYouTubeMusic } from "../../hooks/useYouTubeMusic.ts";
@@ -21,11 +22,14 @@ import type {
   SearchResult,
 } from "../../types/youtube-music.types.ts";
 import { VIEW } from "../../utils/constants.ts";
+import { formatKeys } from "../../utils/key-labels.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
 import { formatNetworkStatusLabel } from "../../utils/network-status-label.ts";
 import { applySearchFilters } from "../../utils/search-filters.ts";
 import SearchBar from "../search/SearchBar.tsx";
 import SearchResults from "../search/SearchResults.tsx";
+import InputLine from "../shell/InputLine.tsx";
+import Notice from "../shell/Notice.tsx";
 import SectionHeader from "../shell/SectionHeader.tsx";
 
 type FilterField = "artist" | "album" | "year";
@@ -43,8 +47,49 @@ const DURATION_ORDER: SearchDurationFilter[] = [
   "long",
 ];
 
+/** Columns the filter line needs to also name the key for each filter. */
+const MIN_COLUMNS_FOR_FILTER_KEYS = 92;
+
+const TYPING_HINTS: readonly Hint[] = [
+  ["Enter", "Find"],
+  ["Tab", "Type"],
+  ["Esc", "Back"],
+];
+
+const FILTER_HINTS: readonly Hint[] = [
+  ["Enter", "Save"],
+  ["Esc", "Cancel"],
+];
+
+function FilterTag({
+  label,
+  value,
+  keys,
+}: {
+  label: string;
+  value?: string;
+  keys?: string;
+}) {
+  const { theme } = useTheme();
+  const isSet = Boolean(value);
+
+  return (
+    <Text color={theme.colors.dim}>
+      {label}{" "}
+      <Text
+        bold={isSet}
+        color={isSet ? theme.colors.accent : theme.colors.dim}
+      >
+        [{value || "Any"}]
+      </Text>
+      {keys ? ` ${keys}` : ""}
+    </Text>
+  );
+}
+
 function SearchLayout() {
   const { theme } = useTheme();
+  const viewport = useViewport();
   const { state: navState, dispatch } = useNavigation();
   const { isLoading, error, search } = useYouTubeMusic();
   const [rawResults, setRawResults] = useState<SearchResult[]>([]);
@@ -64,9 +109,6 @@ function SearchLayout() {
   // Block global shortcuts while editing a filter value so typing doesn't
   // trigger app actions. Escape still works via the bypass BACK handler.
   useKeyboardBlocker(editingFilter !== null);
-
-  const describeFilterValue = (value?: string) =>
-    value?.trim() ? value.trim() : "Any";
 
   const handleFilterSubmit = useCallback(
     (value: string) => {
@@ -287,16 +329,39 @@ function SearchLayout() {
     }
   }, [dispatch, filteredResults.length, navState.selectedResult]);
 
-  const artistFilterLabel = describeFilterValue(navState.searchFilters.artist);
-  const albumFilterLabel = describeFilterValue(navState.searchFilters.album);
-  const yearFilterLabel = describeFilterValue(navState.searchFilters.year);
-  const durationFilterLabel =
+  const durationFilter =
     navState.searchFilters.duration && navState.searchFilters.duration !== "all"
       ? navState.searchFilters.duration
-      : "Any";
+      : undefined;
+  const showFilterKeys =
+    (viewport?.columns ?? MIN_COLUMNS_FOR_FILTER_KEYS) >=
+    MIN_COLUMNS_FOR_FILTER_KEYS;
+  const filterKeys = (action: Parameters<typeof resolveKeybinding>[0]) =>
+    showFilterKeys ? formatKeys(resolveKeybinding(action)) : undefined;
+
+  const searching = isLoading || isSearching;
+  const showResults = !isLoading && navState.hasSearched;
+  const resultCount = filteredResults.length;
+
+  const resultHints = useMemo<readonly Hint[]>(
+    () => [
+      ["Enter", "Play"],
+      [formatKeys(resolveKeybinding("ADD_TO_QUEUE")), "Queue"],
+      [formatKeys(resolveKeybinding("PLAY_NEXT")), "Next"],
+      [formatKeys(resolveKeybinding("CREATE_MIX")), "Mix"],
+      ["Esc", "Edit"],
+    ],
+    [],
+  );
+  useViewHints(
+    editingFilter ? FILTER_HINTS : isTyping ? TYPING_HINTS : resultHints,
+  );
 
   return (
-    <Box flexDirection="column">
+    <Box
+      flexDirection="column"
+      flexGrow={1}
+    >
       <SectionHeader
         title="Search"
         meta={`limit ${navState.searchLimit}${
@@ -315,80 +380,82 @@ function SearchLayout() {
       />
 
       {editingFilter ? (
-        <Box
-          flexDirection="column"
-          marginY={1}
-        >
-          <Box>
-            <Text
-              color={theme.colors.primary}
-              bold
-            >
-              Set {FILTER_LABELS[editingFilter]} filter:
-            </Text>
-            <TextInput
-              value={filterDraft}
-              onChange={setFilterDraft}
-              onSubmit={handleFilterSubmit}
-              placeholder="Type value and hit Enter"
-              focus
-            />
-          </Box>
-          <Text color={theme.colors.dim}>
-            Press Enter to save (empty to clear) or Esc to cancel.
-          </Text>
-        </Box>
+        <InputLine
+          label={`${FILTER_LABELS[editingFilter]} filter`}
+          value={filterDraft}
+          onChange={setFilterDraft}
+          onSubmit={handleFilterSubmit}
+          placeholder="type a value, leave empty for any"
+        />
       ) : (
-        <Box marginBottom={1}>
+        <Box
+          flexShrink={0}
+          height={1}
+          overflow="hidden"
+        >
           <Text
             color={theme.colors.dim}
             wrap="truncate-end"
           >
-            {"  "}Filter Artist [{artistFilterLabel}] Ctrl+A · Album [
-            {albumFilterLabel}] Ctrl+L · Year [{yearFilterLabel}] Ctrl+Y ·
-            Duration [{durationFilterLabel}] Ctrl+D
+            {"  "}Filter{" "}
+            <FilterTag
+              label="Artist"
+              value={navState.searchFilters.artist?.trim()}
+              keys={filterKeys("SEARCH_FILTER_ARTIST")}
+            />
+            {" · "}
+            <FilterTag
+              label="Album"
+              value={navState.searchFilters.album?.trim()}
+              keys={filterKeys("SEARCH_FILTER_ALBUM")}
+            />
+            {" · "}
+            <FilterTag
+              label="Year"
+              value={navState.searchFilters.year?.trim()}
+              keys={filterKeys("SEARCH_FILTER_YEAR")}
+            />
+            {" · "}
+            <FilterTag
+              label="Length"
+              value={durationFilter}
+              keys={filterKeys("SEARCH_FILTER_DURATION")}
+            />
           </Text>
         </Box>
       )}
 
-      {/* Loading */}
-      {(isLoading || isSearching) && (
-        <Text color={theme.colors.accent}>Searching...</Text>
-      )}
+      {searching ? <Notice>Searching…</Notice> : null}
+      {error ? <Notice kind="error">{error}</Notice> : null}
 
-      {/* Error */}
-      {error && <Text color={theme.colors.error}>{error}</Text>}
+      {showResults ? (
+        <>
+          <SectionHeader
+            title="Results"
+            meta={
+              resultCount > 0
+                ? `${Math.min(navState.selectedResult, resultCount - 1) + 1}/${resultCount}`
+                : "none"
+            }
+          />
+          <SearchResults
+            results={filteredResults}
+            selectedIndex={navState.selectedResult}
+            isActive={!isTyping}
+            onMixCreated={handleMixCreated}
+            onDownloadStatus={handleDownloadStatus}
+          />
+          {resultCount === 0 && !error ? (
+            <Notice>
+              {rawResults.length > 0
+                ? "Nothing matches the filters. Esc edits the search."
+                : "No results found. Esc edits the search."}
+            </Notice>
+          ) : null}
+        </>
+      ) : null}
 
-      {/* Results */}
-      {!isLoading && navState.hasSearched && (
-        <SearchResults
-          results={filteredResults}
-          selectedIndex={navState.selectedResult}
-          isActive={!isTyping}
-          onMixCreated={handleMixCreated}
-          onDownloadStatus={handleDownloadStatus}
-        />
-      )}
-
-      {/* No Results */}
-      {!isLoading &&
-        navState.hasSearched &&
-        filteredResults.length === 0 &&
-        !error && <Text color={theme.colors.dim}>No results found</Text>}
-
-      {/* Instructions */}
-      {actionMessage && (
-        <Text color={theme.colors.accent}>{actionMessage}</Text>
-      )}
-      {!isTyping && (
-        <Text
-          color={theme.colors.dim}
-          wrap="truncate-end"
-        >
-          {"  "}Enter play · w queue · y play next · m mix · Shift+D download ·
-          ] [ more/fewer · Shift+H history · Esc edit search
-        </Text>
-      )}
+      {actionMessage ? <Notice kind="success">{actionMessage}</Notice> : null}
     </Box>
   );
 }

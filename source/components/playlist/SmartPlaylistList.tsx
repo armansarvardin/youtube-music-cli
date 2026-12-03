@@ -1,10 +1,10 @@
-import { Box, Text } from "ink";
+// Smart playlists: lists generated from the listening history.
 import { useCallback, useEffect, useState } from "react";
 
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
 import {
   findMaterializedPlaylist,
   listDefinitions,
@@ -12,16 +12,19 @@ import {
   refreshOne,
 } from "../../services/smart-playlist/smart-playlist.service.ts";
 import type { SmartPlaylistDefinition } from "../../types/smart-playlist.types.ts";
-import { VIEW } from "../../utils/constants.ts";
-import { truncate } from "../../utils/format.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import MenuRow from "../shell/MenuRow.tsx";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+
+const SMART_ICON = "≡";
 
 export default function SmartPlaylistList() {
-  const { theme } = useTheme();
   const { play, setQueue } = usePlayer();
   const { dispatch } = useNavigation();
   const [definitions, setDefinitions] = useState<SmartPlaylistDefinition[]>([]);
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [isLoaded, setIsLoaded] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -40,36 +43,40 @@ export default function SmartPlaylistList() {
       })
       .catch(() => {
         // Keep empty list; user can retry with refresh
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoaded(true);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const navigateUp = useCallback(() => {
-    setSelectedIndex(prev => Math.max(0, prev - 1));
-  }, []);
+  const playAt = useCallback(
+    (index: number) => {
+      const definition = definitions[index];
+      if (!definition) return;
+      const playlist = findMaterializedPlaylist(definition.id);
+      if (!playlist || playlist.tracks.length === 0) {
+        setStatus("No tracks yet — press r to refresh from history.");
+        return;
+      }
+      setQueue([...playlist.tracks]);
+      const first = playlist.tracks[0];
+      if (!first) return;
+      play(first);
+      setStatus(
+        `Playing "${playlist.name}" (${playlist.tracks.length} tracks)`,
+      );
+    },
+    [definitions, play, setQueue],
+  );
 
-  const navigateDown = useCallback(() => {
-    setSelectedIndex(prev =>
-      Math.min(definitions.length === 0 ? 0 : definitions.length - 1, prev + 1),
-    );
-  }, [definitions.length]);
-
-  const playSelected = useCallback(() => {
-    const definition = definitions[selectedIndex];
-    if (!definition) return;
-    const playlist = findMaterializedPlaylist(definition.id);
-    if (!playlist || playlist.tracks.length === 0) {
-      setStatus("No tracks yet — press r to refresh from history.");
-      return;
-    }
-    setQueue([...playlist.tracks]);
-    const first = playlist.tracks[0];
-    if (!first) return;
-    play(first);
-    setStatus(`Playing "${playlist.name}" (${playlist.tracks.length} tracks)`);
-  }, [definitions, play, selectedIndex, setQueue]);
+  const { selectedIndex, setPageRows } = useListNavigation(definitions.length, {
+    onSelect: playAt,
+  });
 
   const refreshSelected = useCallback(() => {
     const definition = definitions[selectedIndex];
@@ -108,63 +115,57 @@ export default function SmartPlaylistList() {
       });
   }, [isRefreshing, reload]);
 
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
-  useKeyBinding(resolveKeybinding("SELECT"), playSelected);
   useKeyBinding(["r"], refreshSelected);
   useKeyBinding(["R", "shift+r"], refreshEverything);
+  // Esc leaves the way it came, so q does not bounce back in afterwards.
   useKeyBinding(resolveKeybinding("BACK"), () => {
-    dispatch({ category: "NAVIGATE", view: VIEW.HOME });
+    dispatch({ category: "GO_BACK" });
   });
 
+  const meta = !isLoaded
+    ? "loading"
+    : isRefreshing
+      ? "refreshing"
+      : definitions.length > 0
+        ? `${selectedIndex + 1}/${definitions.length}`
+        : "none";
+
   return (
-    <Box flexDirection="column">
-      <Box marginBottom={1}>
-        <Text
-          bold
-          color={theme.colors.primary}
-        >
-          Smart Playlists ({definitions.length})
-        </Text>
-      </Box>
-      {definitions.length === 0 ? (
-        <Text color={theme.colors.dim}>Loading smart playlists...</Text>
-      ) : (
-        definitions.map((definition, index) => {
-          const playlist = findMaterializedPlaylist(definition.id);
-          const trackCount = playlist?.tracks.length ?? 0;
-          const selected = index === selectedIndex;
-          const label = `${definition.name} · ${trackCount} tracks${
-            definition.lastGeneratedAt
-              ? ` · ${definition.lastGeneratedAt.slice(0, 10)}`
-              : ""
-          }`;
+    <Screen
+      title="Smart Playlists"
+      meta={meta}
+      hints={[
+        ["Enter", "Play"],
+        ["r", "Refresh"],
+        ["Shift+R", "Refresh all"],
+      ]}
+    >
+      <ScrollList
+        items={definitions}
+        selectedIndex={selectedIndex}
+        onVisibleRowsChange={setPageRows}
+        getKey={definition => definition.id}
+        emptyText={
+          isLoaded
+            ? "  No smart playlists. Press Shift+R to build them."
+            : "  Loading smart playlists..."
+        }
+        renderItem={(definition, _index, selected) => {
+          const trackCount =
+            findMaterializedPlaylist(definition.id)?.tracks.length ?? 0;
           return (
-            <Box
-              key={definition.id}
-              paddingX={1}
-            >
-              <Text
-                backgroundColor={selected ? theme.colors.primary : undefined}
-                color={selected ? theme.colors.background : theme.colors.text}
-                bold={selected}
-              >
-                {truncate(label, 72)}
-              </Text>
-            </Box>
+            <MenuRow
+              selected={selected}
+              icon={SMART_ICON}
+              label={definition.name}
+              detail={trackCount === 1 ? "1 track" : `${trackCount} tracks`}
+              trailing={definition.lastGeneratedAt?.slice(0, 10)}
+              disabled={trackCount === 0}
+            />
           );
-        })
-      )}
-      {status ? (
-        <Box marginTop={1}>
-          <Text color={theme.colors.dim}>{status}</Text>
-        </Box>
-      ) : null}
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>
-          Enter play · r refresh · Shift+R refresh all · Esc back
-        </Text>
-      </Box>
-    </Box>
+        }}
+      />
+      {status ? <Notice>{status}</Notice> : null}
+    </Screen>
   );
 }

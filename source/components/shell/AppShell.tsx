@@ -2,8 +2,9 @@
 // (plus the status panel when there is room) in the middle, key hints at the
 // bottom. It always fills the terminal exactly, so nothing ever scrolls off.
 import { Box, type DOMElement, useBoxMetrics, useWindowSize } from "ink";
-import { type ReactNode, useMemo, useRef } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 
+import { type Hint, HintsProvider } from "../../contexts/hints.context.tsx";
 import { ViewportProvider } from "../../contexts/viewport.context.tsx";
 import { VIEW } from "../../utils/constants.ts";
 import Deck from "./Deck.tsx";
@@ -11,12 +12,12 @@ import HintBar from "./HintBar.tsx";
 import StatusPanel, { STATUS_PANEL_WIDTH } from "./StatusPanel.tsx";
 
 const PANEL_GAP = 3;
-/** Views laid out for the shell, which leave room for the status panel. */
-const PANEL_VIEWS: ReadonlySet<string> = new Set([
-  VIEW.PLAYER,
-  VIEW.HOME,
-  VIEW.SETTINGS,
-  VIEW.HELP,
+/** Views that need the whole width, so the status panel steps aside. */
+const FULL_WIDTH_VIEWS: ReadonlySet<string> = new Set([
+  VIEW.LYRICS,
+  VIEW.STATS,
+  VIEW.AI_CHAT,
+  VIEW.AI_RECOMMENDATIONS,
 ]);
 const MIN_WIDTH_FOR_PANEL = 96;
 
@@ -74,11 +75,12 @@ export default function AppShell({ view, children }: Props) {
   const width = Math.max(20, columns - paddingX * 2);
   const visualizerRows = getVisualizerRows(rows);
 
-  const showPanel = PANEL_VIEWS.has(view) && width >= MIN_WIDTH_FOR_PANEL;
+  const showPanel = !FULL_WIDTH_VIEWS.has(view) && width >= MIN_WIDTH_FOR_PANEL;
   const viewColumns = showPanel
     ? width - STATUS_PANEL_WIDTH - PANEL_GAP
     : width;
 
+  const [viewHints, setViewHints] = useState<readonly Hint[] | null>(null);
   const viewRef = useRef<DOMElement>(null);
   const { height: measuredRows } = useBoxMetrics(viewRef);
   // Until the first layout pass, assume the deck and hint bar take ~8 rows.
@@ -125,7 +127,9 @@ export default function AppShell({ view, children }: Props) {
             minHeight={viewRows}
             flexDirection="column"
           >
-            <ViewportProvider value={viewport}>{children}</ViewportProvider>
+            <ViewportProvider value={viewport}>
+              <HintsProvider value={setViewHints}>{children}</HintsProvider>
+            </ViewportProvider>
           </Box>
         </Box>
         {showPanel ? <StatusPanel /> : null}
@@ -136,7 +140,10 @@ export default function AppShell({ view, children }: Props) {
         flexShrink={0}
         marginTop={rows >= 30 ? 1 : 0}
       >
-        <HintBar view={view} />
+        <HintBar
+          view={view}
+          viewHints={viewHints}
+        />
       </Box>
     </Box>
   );

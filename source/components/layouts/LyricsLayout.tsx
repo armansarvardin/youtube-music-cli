@@ -1,17 +1,19 @@
+// Lyrics view - synced lyrics follow the song with karaoke-style word
+// highlighting and the current line kept in the middle; plain lyrics scroll.
 import { Box, Text } from "ink";
-// Lyrics view layout - displays synced or plain lyrics with karaoke-style
-// word-level highlighting and a smooth color gradient sweep.
 import { useCallback, useEffect, useState } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
+import { useViewport } from "../../contexts/viewport.context.tsx";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTerminalSize } from "../../hooks/useTerminalSize.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
 import {
   getLyricsService,
   type LyricLine,
 } from "../../services/lyrics/lyrics.service.ts";
+import { ICONS } from "../../utils/icons.ts";
 import {
   buildKaraokeCells,
   buildWordSpans,
@@ -22,20 +24,21 @@ import {
   resolveKaraokeColors,
 } from "../../utils/karaoke.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import { getScrollWindowStart } from "../../utils/scroll-window.ts";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
 
-const CONTEXT_LINES = 2; // Lines shown before/after current line
-// Fixed chrome around the lyric list: header border/title (3) + status (1) +
-// gaps (2) + footer (2) + outer padding/safety margin (~6)
-const RESERVED_ROWS = 14;
+/** Rows assumed for the lyrics when rendered outside the app shell. */
+const FALLBACK_ROWS = 20;
+const NO_LYRICS = "No lyrics found";
 
 export default function LyricsLayout() {
   const { theme } = useTheme();
   const { state } = usePlayer();
   const { dispatch } = useNavigation();
-  const { rows } = useTerminalSize();
+  const viewport = useViewport();
 
-  // The footer promises "l or Esc to go back" — previously neither was
-  // bound, so both appeared dead.
+  // l (the key that opens this view) and Esc both close it.
   const goBack = useCallback(() => {
     dispatch({ category: "GO_BACK" });
   }, [dispatch]);
@@ -50,6 +53,8 @@ export default function LyricsLayout() {
   const [precomputedLines, setPrecomputedLines] = useState<
     PrecomputedLine[] | null
   >(null);
+  // First visible line of plain (unsynced) lyrics, moved with the arrows.
+  const [plainOffset, setPlainOffset] = useState(0);
   const lyricsService = getLyricsService();
 
   // Resolve karaoke colors - computed directly to avoid effect setState
@@ -114,9 +119,10 @@ export default function LyricsLayout() {
         }
 
         setLyrics(result);
+        setPlainOffset(0);
         setLoading(false);
         if (!result) {
-          setError("No lyrics found");
+          setError(NO_LYRICS);
         } else if (result.synced) {
           // Precompute line timing once when lyrics are loaded
           const synced = result.synced;
@@ -142,8 +148,6 @@ export default function LyricsLayout() {
   }, [lyricsService, state.currentTrack, state.duration]);
 
   const track = state.currentTrack;
-  const title = track?.title ?? "No track playing";
-  const artist = track?.artists?.map(a => a.name).join(", ") ?? "";
 
   // Determine current line
   const currentLineIndex =
@@ -164,117 +168,155 @@ export default function LyricsLayout() {
     return buildKaraokeCells(precomputed, smoothProgress, resolvedColors!);
   })();
 
-  // Scroll offset into the synced lines, sized to fit the terminal
-  const maxLines = Math.max(3, rows - RESERVED_ROWS);
-  const lineOffset = lyrics?.synced
-    ? Math.max(
-        0,
-        Math.min(currentLineIndex - CONTEXT_LINES, lyrics.synced.length - 1),
-      )
-    : 0;
+  // Everything under the heading is lyric lines, one row each.
+  const lineRows = Math.max(3, (viewport?.rows ?? FALLBACK_ROWS) - 1);
+  const showSynced = !loading && syncedLines.length > 0;
+  const plainLines =
+    !loading && !showSynced && lyrics?.plain ? lyrics.plain.split("\n") : [];
+  const maxPlainOffset = Math.max(0, plainLines.length - lineRows);
+  const plainStart = Math.min(plainOffset, maxPlainOffset);
+  const canScroll = maxPlainOffset > 0;
+
+  const scrollPlain = useCallback(
+    (delta: number) => {
+      setPlainOffset(offset =>
+        Math.max(0, Math.min(maxPlainOffset, offset + delta)),
+      );
+    },
+    [maxPlainOffset],
+  );
+  useKeyBinding(canScroll ? resolveKeybinding("UP") : [], () =>
+    scrollPlain(-1),
+  );
+  useKeyBinding(canScroll ? resolveKeybinding("DOWN") : [], () =>
+    scrollPlain(1),
+  );
+  useKeyBinding(canScroll ? ["pageup"] : [], () => scrollPlain(-lineRows));
+  useKeyBinding(canScroll ? ["pagedown"] : [], () => scrollPlain(lineRows));
+  useKeyBinding(canScroll ? ["home"] : [], () => setPlainOffset(0));
+  useKeyBinding(canScroll ? ["end"] : [], () => setPlainOffset(maxPlainOffset));
+
+  // Synced lyrics keep the line being sung in the middle of the view.
+  const syncedStart = getScrollWindowStart(
+    Math.max(0, currentLineIndex),
+    syncedLines.length,
+    lineRows,
+  );
+
+  const meta = !track
+    ? undefined
+    : loading
+      ? "loading"
+      : showSynced
+        ? currentLineIndex >= 0
+          ? `${currentLineIndex + 1}/${syncedLines.length}`
+          : "synced"
+        : plainLines.length > 0
+          ? canScroll
+            ? `plain · ${Math.min(plainStart + lineRows, plainLines.length)}/${plainLines.length}`
+            : "plain"
+          : undefined;
+  const hints: readonly Hint[] = canScroll
+    ? [
+        ["↑↓", "Scroll"],
+        ["l", "Close"],
+      ]
+    : [["l", "Close"]];
 
   return (
-    <Box flexDirection="column">
-      {/* Header */}
-      <Box
-        borderStyle="double"
-        borderColor={theme.colors.secondary}
-        paddingX={1}
-      >
-        <Text
-          bold
-          color={theme.colors.primary}
-        >
-          {title}
-        </Text>
-        {artist && <Text color={theme.colors.secondary}> — {artist}</Text>}
-      </Box>
+    <Screen
+      title="Lyrics"
+      meta={meta}
+      hints={hints}
+    >
+      {!track ? (
+        <Notice>Nothing is playing. Play a track to see its lyrics.</Notice>
+      ) : loading ? (
+        <Notice>Loading lyrics…</Notice>
+      ) : error ? (
+        <Notice kind={error === NO_LYRICS ? "info" : "error"}>
+          {error === NO_LYRICS ? "No lyrics found for this track." : error}
+        </Notice>
+      ) : null}
 
-      {loading && <Text color={theme.colors.accent}>Loading lyrics...</Text>}
-
-      {error && !loading && <Text color={theme.colors.dim}>{error}</Text>}
-
-      {/* Synced lyrics */}
-      {!loading && lyrics?.synced && (
+      {showSynced ? (
         <Box
           flexDirection="column"
-          paddingX={1}
-          height={maxLines}
-          overflow="hidden"
-          contentOffsetY={lineOffset}
           flexShrink={0}
         >
-          {lyrics.synced.map((line, globalIndex) => {
-            const isCurrent = globalIndex === currentLineIndex;
+          {syncedLines
+            .slice(syncedStart, syncedStart + lineRows)
+            .map((line, offset) => {
+              const index = syncedStart + offset;
+              const isCurrent = index === currentLineIndex;
 
-            if (isCurrent && karaokeCells) {
               return (
                 <Box
-                  key={globalIndex}
+                  key={index}
+                  height={1}
                   flexShrink={0}
+                  overflow="hidden"
                 >
-                  <Text bold>
-                    {"▶ "}
-                    {karaokeCells.map((cell, i) => (
-                      <Text
-                        key={i}
-                        color={cell.color}
-                      >
-                        {cell.char}
-                      </Text>
-                    ))}
-                  </Text>
+                  {isCurrent ? (
+                    <Text
+                      bold
+                      wrap="truncate-end"
+                    >
+                      <Text color={theme.colors.primary}>{ICONS.PLAY} </Text>
+                      {karaokeCells ? (
+                        karaokeCells.map((cell, i) => (
+                          <Text
+                            key={i}
+                            color={cell.color}
+                          >
+                            {cell.char}
+                          </Text>
+                        ))
+                      ) : (
+                        <Text color={theme.colors.accent}>
+                          {line.text || "♪"}
+                        </Text>
+                      )}
+                    </Text>
+                  ) : (
+                    <Text
+                      color={
+                        index < currentLineIndex ? theme.colors.dim : undefined
+                      }
+                      wrap="truncate-end"
+                    >
+                      {"  "}
+                      {line.text || "♪"}
+                    </Text>
+                  )}
                 </Box>
               );
-            }
-
-            return (
-              <Box
-                key={globalIndex}
-                flexShrink={0}
-              >
-                <Text
-                  color={
-                    globalIndex < currentLineIndex
-                      ? theme.colors.dim
-                      : theme.colors.text
-                  }
-                >
-                  {"  "}
-                  {line.text || "♪"}
-                </Text>
-              </Box>
-            );
-          })}
+            })}
         </Box>
-      )}
+      ) : null}
 
-      {/* Plain lyrics fallback */}
-      {!loading && !lyrics?.synced && lyrics?.plain && (
+      {plainLines.length > 0 ? (
         <Box
           flexDirection="column"
-          paddingX={1}
+          flexShrink={0}
         >
-          {lyrics.plain
-            .split("\n")
-            .slice(0, maxLines)
-            .map((line, i) => (
-              <Text
-                key={i}
-                color={theme.colors.text}
+          {plainLines
+            .slice(plainStart, plainStart + lineRows)
+            .map((line, offset) => (
+              <Box
+                key={plainStart + offset}
+                height={1}
+                flexShrink={0}
+                overflow="hidden"
               >
-                {line || " "}
-              </Text>
+                <Text wrap="truncate-end">
+                  {"  "}
+                  {line || " "}
+                </Text>
+              </Box>
             ))}
         </Box>
-      )}
-
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>
-          Press <Text color={theme.colors.text}>l</Text> or{" "}
-          <Text color={theme.colors.text}>Esc</Text> to go back
-        </Text>
-      </Box>
-    </Box>
+      ) : null}
+    </Screen>
   );
 }

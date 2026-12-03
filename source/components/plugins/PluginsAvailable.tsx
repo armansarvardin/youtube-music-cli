@@ -1,13 +1,16 @@
-import { Box, Text } from "ink";
-// Available plugins component - displays plugins from the default repo
+// Plugins from the default repository that are not installed yet.
 import { useMemo } from "react";
 
-import { useTheme } from "../../hooks/useTheme.ts";
 import { usePlugins } from "../../stores/plugins.store.tsx";
 import type { AvailablePlugin } from "../../types/plugin.types.ts";
+import MenuRow from "../shell/MenuRow.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+import SectionHeader from "../shell/SectionHeader.tsx";
 
 interface PluginsAvailableProps {
   selectedIndex: number;
+  /** Reports how many rows fit, for page up / page down. */
+  onVisibleRowsChange?: (rows: number) => void;
 }
 
 // Mock available plugins (in production, these would be fetched from the repo)
@@ -46,8 +49,8 @@ const AVAILABLE_PLUGINS: AvailablePlugin[] = [
 
 export default function PluginsAvailable({
   selectedIndex,
+  onVisibleRowsChange,
 }: PluginsAvailableProps) {
-  const { theme } = useTheme();
   const { state } = usePlugins();
 
   // Use useMemo instead of useEffect to avoid setState in effect
@@ -58,52 +61,32 @@ export default function PluginsAvailable({
     return AVAILABLE_PLUGINS.filter(p => !installedIds.has(p.id));
   }, [state.installedPlugins]);
 
-  if (plugins.length === 0) {
-    return (
-      <Box paddingX={1}>
-        <Text color={theme.colors.dim}>
-          All available plugins are already installed.
-        </Text>
-      </Box>
-    );
-  }
-
   return (
-    <Box flexDirection="column">
-      <Box
-        paddingX={1}
-        marginBottom={1}
-      >
-        <Text
-          bold
-          color={theme.colors.secondary}
-        >
-          Available Plugins
-        </Text>
-      </Box>
-
-      {plugins.map((plugin, index) => {
-        const isSelected = index === selectedIndex;
-
-        return (
-          <Box
-            key={plugin.id}
-            paddingX={1}
-          >
-            <Text
-              backgroundColor={isSelected ? theme.colors.primary : undefined}
-              color={isSelected ? theme.colors.background : theme.colors.text}
-              bold={isSelected}
-            >
-              {plugin.name}
-              <Text color={isSelected ? undefined : theme.colors.dim}>
-                {" "}
-                v{plugin.version} - {plugin.description}
-              </Text>
-            </Text>
-          </Box>
-        );
-      })}
-    </Box>
+    <>
+      <SectionHeader
+        title="Available"
+        meta={
+          plugins.length > 0
+            ? `${Math.min(selectedIndex, plugins.length - 1) + 1}/${plugins.length}`
+            : "none"
+        }
+      />
+      <ScrollList
+        items={plugins}
+        selectedIndex={selectedIndex}
+        onVisibleRowsChange={onVisibleRowsChange}
+        getKey={plugin => plugin.id}
+        emptyText="  All available plugins are already installed."
+        renderItem={(plugin, _index, selected) => (
+          <MenuRow
+            selected={selected}
+            icon="+"
+            label={plugin.name}
+            detail={plugin.description}
+            trailing={`v${plugin.version}`}
+          />
+        )}
+      />
+    </>
   );
 }

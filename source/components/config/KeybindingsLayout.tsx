@@ -1,14 +1,20 @@
-// Custom keybindings editor — shows all actions and their bound keys
-import { Box, Text, useInput } from "ink";
+// Key-binding editor: every action with its keys; Enter rebinds, r resets.
+import { Box, useInput } from "ink";
 import { useCallback, useState } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
 import { isEscapeKey, useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useKeyboardBlocker } from "../../hooks/useKeyboardBlocker.tsx";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
 import { getConfigService } from "../../services/config/config.service.ts";
 import { KEYBINDINGS } from "../../utils/constants.ts";
+import { formatKey, formatKeys } from "../../utils/key-labels.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import MenuRow from "../shell/MenuRow.tsx";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
 
 type BindingEntry = {
   action: string;
@@ -18,6 +24,38 @@ type BindingEntry = {
   conflictWith?: string;
 };
 
+/** A captured key that is already bound elsewhere, awaiting confirmation. */
+type PendingBinding = {
+  /** Row it was captured on; it only applies while that row is selected. */
+  index: number;
+  key: string;
+  conflict: string;
+};
+
+/** Keeps the keys close to the action names instead of at the far edge. */
+const MAX_LIST_WIDTH = 72;
+
+const LIST_HINTS: readonly Hint[] = [
+  ["Enter", "Rebind"],
+  ["r", "Reset"],
+];
+const CAPTURE_HINTS: readonly Hint[] = [
+  ["Any key", "Bind"],
+  ["Esc", "Cancel"],
+];
+const CONFLICT_HINTS: readonly Hint[] = [
+  ["Enter", "Override"],
+  ["Esc", "Cancel"],
+];
+
+/** "SEEK_FORWARD" -> "Seek Forward" */
+function toLabel(action: string): string {
+  return action
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, c => c.toUpperCase());
+}
+
 function buildEntries(): BindingEntry[] {
   const config = getConfigService();
   const entries = Object.entries(KEYBINDINGS).map(([action, defaultKeys]) => {
@@ -25,10 +63,7 @@ function buildEntries(): BindingEntry[] {
     const keys = custom ?? ([...defaultKeys] as string[]);
     return {
       action,
-      label: action
-        .toLowerCase()
-        .replace(/_/g, " ")
-        .replace(/\b\w/g, c => c.toUpperCase()),
+      label: toLabel(action),
       keys,
       hasConflict: false,
     };
@@ -87,13 +122,44 @@ function findConflict(
 }
 
 export default function KeybindingsLayout() {
-  const { theme } = useTheme();
   const { dispatch } = useNavigation();
   const [entries, setEntries] = useState<BindingEntry[]>(buildEntries);
-  const [selectedIndex, setSelectedIndex] = useState(0);
   const [isCapturing, setIsCapturing] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
-  const [conflictWarning, setConflictWarning] = useState<string | null>(null);
+  const [pendingBinding, setPending] = useState<PendingBinding | null>(null);
+
+  const handleSelect = useCallback(
+    (index: number) => {
+      if (isCapturing) return;
+      const entry = entries[index];
+      if (!entry) return;
+
+      const pending = pendingBinding?.index === index ? pendingBinding : null;
+      if (pending) {
+        // User confirmed the override despite the conflict.
+        getConfigService().setKeybinding(entry.action, [pending.key]);
+        setEntries(buildEntries());
+        setStatusMessage(
+          `Bound ${entry.label} to ${formatKey(pending.key)} (overrode ${toLabel(pending.conflict)})`,
+        );
+        setPending(null);
+      } else {
+        setIsCapturing(true);
+        setStatusMessage("");
+        setPending(null);
+      }
+    },
+    [isCapturing, pendingBinding, entries],
+  );
+
+  const { selectedIndex, setPageRows } = useListNavigation(entries.length, {
+    enabled: !isCapturing,
+    onSelect: handleSelect,
+  });
+
+  // A pending override belongs to the row it was captured on.
+  const pending =
+    pendingBinding?.index === selectedIndex ? pendingBinding : null;
 
   // While capturing a new binding, block the global registry so the
   // pressed keys don't trigger app actions (e.g. 'r' resetting AND
@@ -122,7 +188,7 @@ export default function KeybindingsLayout() {
         // without setting Ink's key.escape flag.
         setIsCapturing(false);
         setStatusMessage("Cancelled");
-        setConflictWarning(null);
+        setPending(null);
         return;
       }
 
@@ -130,15 +196,16 @@ export default function KeybindingsLayout() {
       parts.push(keyName);
       const newKey = parts.join("+");
 
-      // Check for conflicts
       const entry = entries[selectedIndex];
       if (!entry) return;
 
+      // A key that is taken needs a second Enter. Capture stops here so
+      // that Enter reaches the list instead of being captured as a key.
       const conflict = findConflict(newKey, entry.action);
       if (conflict) {
-        setConflictWarning(
-          `⚠ Conflict: "${newKey}" is also bound to ${conflict}. Press Enter again to override, or Esc to cancel.`,
-        );
+        setIsCapturing(false);
+        setStatusMessage("");
+        setPending({ index: selectedIndex, key: newKey, conflict });
         return;
       }
 
@@ -146,47 +213,11 @@ export default function KeybindingsLayout() {
       getConfigService().setKeybinding(entry.action, [newKey]);
       setEntries(buildEntries());
       setIsCapturing(false);
-      setStatusMessage(`Bound ${entry.action} to "${newKey}"`);
-      setConflictWarning(null);
+      setStatusMessage(`Bound ${entry.label} to ${formatKey(newKey)}`);
+      setPending(null);
     },
     { isActive: isCapturing },
   );
-
-  const navigateUp = useCallback(() => {
-    if (isCapturing) return;
-    setSelectedIndex(i => Math.max(0, i - 1));
-  }, [isCapturing]);
-
-  const navigateDown = useCallback(() => {
-    if (isCapturing) return;
-    setSelectedIndex(i => Math.min(entries.length - 1, i + 1));
-  }, [isCapturing, entries.length]);
-
-  const handleSelect = useCallback(() => {
-    if (isCapturing) return;
-    if (conflictWarning) {
-      // User confirmed override despite conflict
-      const entry = entries[selectedIndex];
-      if (!entry) return;
-
-      // Extract the key from the warning message
-      const match = conflictWarning.match(/"([^"]+)"/);
-      if (match?.[1]) {
-        const newKey = match[1];
-        getConfigService().setKeybinding(entry.action, [newKey]);
-        setEntries(buildEntries());
-        setIsCapturing(false);
-        setStatusMessage(
-          `Bound ${entry.action} to "${newKey}" (overrode conflict)`,
-        );
-        setConflictWarning(null);
-      }
-    } else {
-      setIsCapturing(true);
-      setStatusMessage("Press any key to bind...");
-      setConflictWarning(null);
-    }
-  }, [isCapturing, conflictWarning, entries, selectedIndex]);
 
   const handleReset = useCallback(() => {
     if (isCapturing) return;
@@ -199,122 +230,82 @@ export default function KeybindingsLayout() {
         ...defaultKeys,
       ] as string[]);
       setEntries(buildEntries());
-      setStatusMessage(`Reset ${entry.action} to default`);
-      setConflictWarning(null);
+      setStatusMessage(`Reset ${entry.label} to default`);
+      setPending(null);
     }
   }, [isCapturing, entries, selectedIndex]);
 
   const goBack = useCallback(() => {
-    if (isCapturing) {
+    if (isCapturing || pending) {
       setIsCapturing(false);
       setStatusMessage("Cancelled");
-      setConflictWarning(null);
+      setPending(null);
       return;
     }
     dispatch({ category: "GO_BACK" });
-  }, [isCapturing, dispatch]);
+  }, [isCapturing, pending, dispatch]);
 
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
-  useKeyBinding(resolveKeybinding("SELECT"), handleSelect);
   useKeyBinding(["r"], handleReset);
   useKeyBinding(resolveKeybinding("BACK"), goBack, { bypassBlock: true });
 
   return (
-    <Box
-      flexDirection="column"
-      padding={1}
+    <Screen
+      title="Keybindings"
+      meta={
+        isCapturing ? "press a key" : `${selectedIndex + 1}/${entries.length}`
+      }
+      hints={
+        isCapturing ? CAPTURE_HINTS : pending ? CONFLICT_HINTS : LIST_HINTS
+      }
     >
-      <Box marginBottom={1}>
-        <Text
-          color={theme.colors.primary}
-          bold
-        >
-          Custom Keybindings
-        </Text>
+      {pending ? (
+        <Notice kind="warning">
+          {formatKey(pending.key)} is already bound to{" "}
+          {toLabel(pending.conflict)}. Enter overrides, Esc cancels.
+        </Notice>
+      ) : statusMessage ? (
+        <Notice kind="success">{statusMessage}</Notice>
+      ) : null}
+
+      <Box
+        flexDirection="column"
+        flexGrow={1}
+        width="100%"
+        maxWidth={MAX_LIST_WIDTH}
+      >
+        <ScrollList
+          items={entries}
+          selectedIndex={selectedIndex}
+          onVisibleRowsChange={setPageRows}
+          getKey={entry => entry.action}
+          renderItem={(entry, _index, selected) => {
+            const capturingThis = selected && isCapturing;
+            const keys = formatKeys(entry.keys);
+            return (
+              <MenuRow
+                selected={selected}
+                label={entry.label}
+                detail={
+                  entry.hasConflict && entry.conflictWith
+                    ? `shared with ${entry.conflictWith
+                        .split(", ")
+                        .map(toLabel)
+                        .join(", ")}`
+                    : undefined
+                }
+                trailing={
+                  capturingThis
+                    ? "press a key…"
+                    : entry.hasConflict
+                      ? `${keys} !`
+                      : keys
+                }
+                active={capturingThis}
+              />
+            );
+          }}
+        />
       </Box>
-
-      <Box marginBottom={1}>
-        <Text color={theme.colors.dim}>
-          ↑/↓ Navigate | Enter Edit | r Reset | Esc Back
-        </Text>
-      </Box>
-
-      {statusMessage ? (
-        <Box marginBottom={1}>
-          <Text color={theme.colors.secondary}>{statusMessage}</Text>
-        </Box>
-      ) : null}
-
-      {conflictWarning ? (
-        <Box
-          marginBottom={1}
-          borderStyle="single"
-          borderColor={theme.colors.warning}
-          padding={1}
-        >
-          <Text
-            color={theme.colors.warning}
-            bold
-          >
-            {conflictWarning}
-          </Text>
-        </Box>
-      ) : null}
-
-      {entries.map((entry, index) => {
-        const isSelected = index === selectedIndex;
-        const keyColor = entry.hasConflict
-          ? theme.colors.warning
-          : theme.colors.secondary;
-        return (
-          <Box
-            key={entry.action}
-            marginBottom={0}
-          >
-            <Text
-              color={isSelected ? theme.colors.primary : theme.colors.text}
-              bold={isSelected}
-            >
-              {isSelected ? "▶ " : "  "}
-            </Text>
-            <Text
-              color={isSelected ? theme.colors.primary : theme.colors.text}
-              bold={isSelected}
-            >
-              {entry.label.padEnd(25)}
-            </Text>
-            <Text color={keyColor}>
-              {entry.keys.join(", ")}
-              {entry.hasConflict ? " ⚠" : ""}
-            </Text>
-            {entry.hasConflict && entry.conflictWith ? (
-              <Box marginLeft={2}>
-                <Text color={theme.colors.dim}>
-                  (conflicts with: {entry.conflictWith})
-                </Text>
-              </Box>
-            ) : null}
-          </Box>
-        );
-      })}
-
-      {isCapturing ? (
-        <Box
-          marginTop={1}
-          borderStyle="single"
-          borderColor={theme.colors.secondary}
-          padding={1}
-        >
-          <Text
-            color={theme.colors.secondary}
-            bold
-          >
-            Press any key combination...{" "}
-          </Text>
-          <Text color={theme.colors.dim}>(Esc to cancel)</Text>
-        </Box>
-      ) : null}
-    </Box>
+    </Screen>
   );
 }

@@ -1,125 +1,76 @@
-import { Box, Text } from "ink";
-import { useCallback, useMemo, useState } from "react";
+// Live streams: the built-in catalog of 24/7 YouTube streams.
+import { useCallback, useMemo } from "react";
 
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTerminalSize } from "../../hooks/useTerminalSize.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
 import {
   getLiveStreams,
   toRadioStation,
 } from "../../services/live-streams/live-streams.service.ts";
-import { truncate } from "../../utils/format.ts";
+import { ICONS } from "../../utils/icons.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import MenuRow from "../shell/MenuRow.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
 
 export default function LiveStreamsList() {
-  const { theme } = useTheme();
   const { playStream, state: playerState } = usePlayer();
   const { dispatch } = useNavigation();
-  const { columns, rows: termRows } = useTerminalSize();
   const streams = useMemo(() => getLiveStreams(), []);
-  const [selectedIndex, setSelectedIndex] = useState(0);
 
-  const navigateUp = useCallback(() => {
-    setSelectedIndex(prev => (prev > 0 ? prev - 1 : streams.length - 1));
-  }, [streams.length]);
+  const playAt = useCallback(
+    (index: number) => {
+      const entry = streams[index];
+      if (!entry) {
+        return;
+      }
+      playStream(toRadioStation(entry));
+    },
+    [streams, playStream],
+  );
 
-  const navigateDown = useCallback(() => {
-    setSelectedIndex(prev => (prev < streams.length - 1 ? prev + 1 : 0));
-  }, [streams.length]);
-
-  const playSelected = useCallback(() => {
-    const entry = streams[selectedIndex];
-    if (!entry) {
-      return;
-    }
-    playStream(toRadioStation(entry));
-  }, [streams, selectedIndex, playStream]);
+  const { selectedIndex, setPageRows } = useListNavigation(streams.length, {
+    onSelect: playAt,
+  });
 
   const goBack = useCallback(() => {
     dispatch({ category: "GO_BACK" });
   }, [dispatch]);
 
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
-  useKeyBinding(resolveKeybinding("SELECT"), playSelected);
   useKeyBinding(resolveKeybinding("BACK"), goBack);
 
-  const maxVisible = Math.max(5, termRows - 14);
-  const start = Math.max(
-    0,
-    Math.min(
-      selectedIndex - Math.floor(maxVisible / 2),
-      Math.max(0, streams.length - maxVisible),
-    ),
-  );
-  const nameWidth = Math.max(20, Math.min(48, columns - 36));
+  const playingId =
+    playerState.playbackMode === "stream"
+      ? (playerState.currentStation?.id ?? null)
+      : null;
 
   return (
-    <Box
-      flexDirection="column"
-      flexGrow={1}
-      paddingX={1}
+    <Screen
+      title="Live"
+      meta={
+        streams.length > 0 ? `${selectedIndex + 1}/${streams.length}` : "none"
+      }
+      hints={[["Enter", "Play"]]}
     >
-      <Box marginBottom={1}>
-        <Text
-          bold
-          color={theme.colors.primary}
-        >
-          Live Streams ({streams.length})
-        </Text>
-        <Text color={theme.colors.dim}> · yt-dlp / mpv · Enter play</Text>
-      </Box>
-
-      {streams.length === 0 ? (
-        <Text color={theme.colors.dim}>No live streams in catalog</Text>
-      ) : (
-        <Box
-          flexDirection="column"
-          height={maxVisible}
-          overflow="hidden"
-          contentOffsetY={start}
-          flexShrink={0}
-        >
-          {streams.map((entry, index) => {
-            const isSelected = index === selectedIndex;
-            const isPlaying =
-              playerState.playbackMode === "stream" &&
-              playerState.currentStation?.id === entry.id;
-            const tags = entry.tags.join(", ");
-            const prefix = isPlaying ? "▶ " : isSelected ? "> " : "  ";
-
-            return (
-              <Box
-                key={entry.id}
-                flexShrink={0}
-              >
-                <Text
-                  bold={isSelected}
-                  color={
-                    isPlaying
-                      ? theme.colors.success
-                      : isSelected
-                        ? theme.colors.primary
-                        : theme.colors.text
-                  }
-                >
-                  {prefix}
-                  {truncate(entry.name, nameWidth)}
-                </Text>
-                <Text color={theme.colors.dim}> · {tags}</Text>
-              </Box>
-            );
-          })}
-        </Box>
-      )}
-
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>
-          [↑↓] Select · [Enter] Play · [Esc] Back
-        </Text>
-      </Box>
-    </Box>
+      <ScrollList
+        items={streams}
+        selectedIndex={selectedIndex}
+        onVisibleRowsChange={setPageRows}
+        getKey={entry => entry.id}
+        emptyText="  No live streams in the catalog."
+        renderItem={(entry, _index, selected) => (
+          <MenuRow
+            selected={selected}
+            icon={entry.id === playingId ? ICONS.PLAY : ICONS.LIVE_STREAM}
+            label={entry.name}
+            detail={entry.tags.join(", ")}
+            active={entry.id === playingId}
+            trailing={entry.id === playingId ? "LIVE" : undefined}
+          />
+        )}
+      />
+    </Screen>
   );
 }

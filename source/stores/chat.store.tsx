@@ -156,8 +156,13 @@ function ChatProvider({ children }: { children: ReactNode }) {
       );
       dispatch({ category: "ADD_ASSISTANT_MESSAGE", content: response.text });
     } catch (error) {
+      // The LLM service rejects with plain { code, message } objects.
+      const detail =
+        typeof error === "object" && error !== null && "message" in error
+          ? (error as { message?: unknown }).message
+          : null;
       const message =
-        error instanceof Error ? error.message : "An error occurred";
+        typeof detail === "string" && detail ? detail : "An error occurred";
       dispatch({ category: "SET_ERROR", error: message });
     } finally {
       dispatch({ category: "SET_PROCESSING", isProcessing: false });

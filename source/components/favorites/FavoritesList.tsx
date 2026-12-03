@@ -1,19 +1,21 @@
-import { Box, Text } from "ink";
-import { useCallback, useState } from "react";
+// Favorites: every track marked with the heart, ready to play or queue.
+import { useCallback } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTerminalSize } from "../../hooks/useTerminalSize.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
 import { getDownloadService } from "../../services/download/download.service.ts";
 import { useFavorites } from "../../stores/favorites.store.tsx";
-import { truncate } from "../../utils/format.ts";
-import { ICONS } from "../../utils/icons.ts";
+import { formatKeys } from "../../utils/key-labels.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+import TrackRow from "../shell/TrackRow.tsx";
 
 export default function FavoritesList() {
-  const { theme } = useTheme();
   const { dispatch } = useNavigation();
   const { favorites, removeFavorite } = useFavorites();
   const {
@@ -23,25 +25,22 @@ export default function FavoritesList() {
     playNext,
     state: playerState,
   } = usePlayer();
-  const { columns, rows } = useTerminalSize();
   const downloadService = getDownloadService();
-  const [selectedIndex, setSelectedIndex] = useState(0);
 
-  // Navigation
-  const navigateUp = useCallback(() => {
-    setSelectedIndex(prev => Math.max(0, prev - 1));
-  }, []);
+  // Key bindings. A later registration wins, so the order below is kept as
+  // it was: Back, then moving and Enter, then the actions.
+  useKeyBinding(resolveKeybinding("BACK"), () => {
+    dispatch({ category: "GO_BACK" });
+  });
 
-  const navigateDown = useCallback(() => {
-    setSelectedIndex(prev => Math.min(favorites.length - 1, prev + 1));
-  }, [favorites.length]);
-
-  const playSelected = useCallback(() => {
-    const track = favorites[selectedIndex];
-    if (track) {
-      play(track);
-    }
-  }, [favorites, selectedIndex, play]);
+  const { selectedIndex, setPageRows } = useListNavigation(favorites.length, {
+    onSelect: index => {
+      const track = favorites[index];
+      if (track) {
+        play(track);
+      }
+    },
+  });
 
   const enqueueSelected = useCallback(() => {
     const track = favorites[selectedIndex];
@@ -105,136 +104,73 @@ export default function FavoritesList() {
     }
   }, [favorites, selectedIndex, downloadService]);
 
+  // The list keeps the selection in range by itself when a row goes away.
   const handleRemove = useCallback(() => {
     const track = favorites[selectedIndex];
     if (track) {
       removeFavorite(track.videoId);
-      // Adjust selection if needed
-      if (selectedIndex >= favorites.length - 1) {
-        setSelectedIndex(Math.max(0, favorites.length - 2));
-      }
     }
   }, [favorites, selectedIndex, removeFavorite]);
 
-  // Key bindings
-  useKeyBinding(resolveKeybinding("BACK"), () => {
-    dispatch({ category: "GO_BACK" });
-  });
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
-  useKeyBinding(resolveKeybinding("SELECT"), playSelected);
+  const hasFavorites = favorites.length > 0;
+
   useKeyBinding(resolveKeybinding("ADD_TO_QUEUE"), enqueueSelected);
   useKeyBinding(resolveKeybinding("PLAY_NEXT"), playNextSelected);
   useKeyBinding(["delete", "d", "backspace"], handleRemove);
-  useKeyBinding(["f"], handleRemove); // Toggle off in this view means remove
-  useKeyBinding(["shift+p"], playAll); // Reuse playlist play shortcut? Or just Enter on a "Play All" button?
-  // Let's add specific shortcuts for playing all/shuffle
+  // In this list the favorite key removes the selected track. With nothing
+  // listed it is left alone, so it still adds the track that is playing.
+  useKeyBinding(hasFavorites ? ["f"] : [], handleRemove);
+  useKeyBinding(["shift+p"], playAll);
   useKeyBinding(["p"], playAll);
   useKeyBinding(["s"], shufflePlayAll);
   useKeyBinding(resolveKeybinding("DOWNLOAD"), handleDownload);
   useKeyBinding(["shift+d"], handleDownloadAll); // Download all favorites
 
-  if (favorites.length === 0) {
-    return (
-      <Box
-        flexDirection="column"
-        alignItems="center"
-        justifyContent="center"
-        height={rows - 10}
-      >
-        <Text color={theme.colors.dim}>No favorites yet.</Text>
-        <Text color={theme.colors.dim}>
-          Press 'f' while playing to add songs.
-        </Text>
-      </Box>
-    );
-  }
-
-  // Pagination/Windowing
-  const ITEMS_PER_PAGE = Math.max(5, rows - 15); // Adjust based on layout
-  const startIdx = Math.max(
-    0,
-    Math.min(
-      selectedIndex - Math.floor(ITEMS_PER_PAGE / 2),
-      favorites.length - ITEMS_PER_PAGE,
-    ),
-  );
+  const hints: readonly Hint[] = hasFavorites
+    ? [
+        [formatKeys(resolveKeybinding("SELECT")), "Play"],
+        ["p", "Play all"],
+        ["s", "Shuffle"],
+        [formatKeys(resolveKeybinding("ADD_TO_QUEUE")), "Queue"],
+        ["f", "Remove"],
+      ]
+    : [];
 
   return (
-    <Box
-      flexDirection="column"
-      padding={1}
+    <Screen
+      title="Favorites"
+      meta={hasFavorites ? `${selectedIndex + 1}/${favorites.length}` : "empty"}
+      hints={hints}
     >
-      <Box marginBottom={1}>
-        <Text
-          color={theme.colors.accent}
-          bold
-        >
-          {ICONS.HEART} Favorites ({favorites.length})
-        </Text>
-        <Text color={theme.colors.dim}> • </Text>
-        <Text color={theme.colors.dim}>
-          {" "}
-          [Enter] Play • [W] Queue · [Y] Next · [p] Play All · [s] Shuffle · [D]
-          Download · [f/Del] Remove
-        </Text>
-      </Box>
-
-      <Box
-        flexDirection="column"
-        height={ITEMS_PER_PAGE}
-        overflow="hidden"
-        contentOffsetY={startIdx}
-        flexShrink={0}
-      >
-        {favorites.map((track, realIndex) => {
-          const isSelected = realIndex === selectedIndex;
-          const isCurrent = playerState.currentTrack?.videoId === track.videoId;
-          const artists =
-            track.artists?.map(a => a.name).join(", ") || "Unknown";
-
-          return (
-            <Box
-              key={track.videoId}
-              flexShrink={0}
-            >
-              <Text
-                color={isSelected ? theme.colors.primary : theme.colors.dim}
-              >
-                {isSelected ? "> " : "  "}
-              </Text>
-              <Text
-                color={isSelected ? theme.colors.primary : theme.colors.text}
-                bold={isSelected || isCurrent}
-              >
-                {truncate(track.title, Math.floor(columns * 0.4))}
-              </Text>
-              {isCurrent && playerState.mediaSource === "local" && (
-                <Text
-                  color={theme.colors.primary}
-                  bold
-                >
-                  {" • LOCAL"}
-                </Text>
-              )}
-              <Text color={theme.colors.dim}>
-                {" "}
-                • {truncate(artists, Math.floor(columns * 0.3))}
-              </Text>
-              <Text color={theme.colors.dim}>
-                {" "}
-                (
-                {track.duration
-                  ? Math.floor(track.duration / 60) +
-                    ":" +
-                    (track.duration % 60).toString().padStart(2, "0")
-                  : "--:--"}
-                )
-              </Text>
-            </Box>
-          );
-        })}
-      </Box>
-    </Box>
+      {hasFavorites ? (
+        <ScrollList
+          items={favorites}
+          selectedIndex={selectedIndex}
+          onVisibleRowsChange={setPageRows}
+          getKey={track => track.videoId}
+          renderItem={(track, _index, selected) => {
+            const playing = playerState.currentTrack?.videoId === track.videoId;
+            return (
+              <TrackRow
+                track={track}
+                selected={selected}
+                playing={playing}
+                trailing={
+                  playing && playerState.mediaSource === "local"
+                    ? "LOCAL"
+                    : undefined
+                }
+              />
+            );
+          }}
+        />
+      ) : (
+        <Notice>
+          No favorites yet. Press{" "}
+          {formatKeys(resolveKeybinding("TOGGLE_FAVORITE"))} while a track is
+          playing to add it.
+        </Notice>
+      )}
+    </Screen>
   );
 }

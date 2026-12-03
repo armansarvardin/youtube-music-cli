@@ -12,7 +12,8 @@ import {
 } from "../../utils/constants.ts";
 import { getSponsorLine } from "../../utils/funding.ts";
 
-const DEFAULT_TIMEOUT_MS = 1800;
+// Long enough to read the name, short enough not to delay the music.
+const DEFAULT_TIMEOUT_MS = 1000;
 
 export default function BootScreen({ onBooted }: { onBooted: () => void }) {
   const theme = useTheme();
@@ -47,8 +48,6 @@ export default function BootScreen({ onBooted }: { onBooted: () => void }) {
       flexDirection="column"
     >
       <Box
-        borderStyle="round"
-        borderColor={theme.theme.colors.secondary}
         width={frameWidth}
         height={frameHeight}
         flexDirection="column"

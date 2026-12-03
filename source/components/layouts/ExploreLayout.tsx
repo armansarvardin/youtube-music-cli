@@ -1,27 +1,40 @@
 // Explore / Genre browsing view — shows curated sections from YouTube Music
-import { Box, Text } from "ink";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
 import { getMusicService } from "../../services/youtube-music/api.ts";
 import type { Track } from "../../types/youtube-music.types.ts";
+import { formatKeys } from "../../utils/key-labels.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+import TrackRow from "../shell/TrackRow.tsx";
+import SectionTabs from "./SectionTabs.tsx";
 
 interface Section {
   title: string;
   tracks: Track[];
 }
 
+/** The API fills in "Unknown" for items without an artist; leave it out. */
+function withoutPlaceholderArtist(track: Track): Track {
+  const artists = (track.artists ?? []).filter(
+    artist => artist.name && artist.name !== "Unknown",
+  );
+  return artists.length === (track.artists ?? []).length
+    ? track
+    : { ...track, artists };
+}
+
 export default function ExploreLayout() {
-  const { theme } = useTheme();
   const { dispatch } = useNavigation();
-  const { play } = usePlayer();
+  const { play, state: playerState } = usePlayer();
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionIndex, setSectionIndex] = useState(0);
-  const [trackIndex, setTrackIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,37 +64,32 @@ export default function ExploreLayout() {
   const currentSection = sections[sectionIndex];
   const tracks = useMemo(() => currentSection?.tracks ?? [], [currentSection]);
 
+  const { selectedIndex, setSelectedIndex, setPageRows } = useListNavigation(
+    tracks.length,
+    {
+      onSelect: index => {
+        const track = tracks[index];
+        if (track) play(track);
+      },
+    },
+  );
+
   const goToPrevSection = useCallback(() => {
     setSectionIndex(i => Math.max(0, i - 1));
-    setTrackIndex(0);
-  }, []);
+    setSelectedIndex(0);
+  }, [setSelectedIndex]);
 
   const goToNextSection = useCallback(() => {
     setSectionIndex(i => Math.min(sections.length - 1, i + 1));
-    setTrackIndex(0);
-  }, [sections.length]);
-
-  const navigateUp = useCallback(() => {
-    setTrackIndex(i => Math.max(0, i - 1));
-  }, []);
-
-  const navigateDown = useCallback(() => {
-    setTrackIndex(i => Math.min(tracks.length - 1, i + 1));
-  }, [tracks.length]);
-
-  const playSelected = useCallback(() => {
-    const track = tracks[trackIndex];
-    if (track) play(track);
-  }, [tracks, trackIndex, play]);
+    setSelectedIndex(0);
+  }, [sections.length, setSelectedIndex]);
 
   const goBack = useCallback(() => {
     dispatch({ category: "GO_BACK" });
   }, [dispatch]);
 
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
-  useKeyBinding(resolveKeybinding("SELECT"), playSelected);
   useKeyBinding(resolveKeybinding("BACK"), goBack);
+  // In this view the arrows switch sections instead of seeking.
   useKeyBinding(["left"], goToPrevSection);
   useKeyBinding(["right"], goToNextSection);
   // Section navigation. These intentionally shadow the global single-key
@@ -90,78 +98,61 @@ export default function ExploreLayout() {
   useKeyBinding(["h"], goToPrevSection);
   useKeyBinding(["l"], goToNextSection);
 
-  return (
-    <Box
-      flexDirection="column"
-      padding={1}
-    >
-      <Box marginBottom={1}>
-        <Text
-          color={theme.colors.primary}
-          bold
-        >
-          🎵 Explore
-        </Text>
-      </Box>
+  const hasSections = sections.length > 0;
+  const positionWidth = String(tracks.length).length;
 
+  return (
+    <Screen
+      title="Explore"
+      meta={
+        isLoading
+          ? "loading"
+          : tracks.length > 0
+            ? `${selectedIndex + 1}/${tracks.length}`
+            : "empty"
+      }
+      hints={
+        hasSections
+          ? [
+              [formatKeys(resolveKeybinding("SELECT")), "Play"],
+              ["←→", "Section"],
+            ]
+          : []
+      }
+    >
       {isLoading ? (
-        <Text color={theme.colors.dim}>Loading explore sections...</Text>
+        <Notice>Loading explore sections…</Notice>
       ) : error ? (
-        <Text color={theme.colors.error}>{error}</Text>
-      ) : sections.length === 0 ? (
-        <Text color={theme.colors.dim}>No sections found</Text>
+        <Notice kind="error">{error}</Notice>
+      ) : !hasSections ? (
+        <Notice>No sections found.</Notice>
       ) : (
         <>
-          {/* Section tabs */}
-          <Box
-            marginBottom={1}
-            gap={2}
-          >
-            {sections.map((section, index) => (
-              <Text
-                key={section.title}
-                color={
-                  index === sectionIndex
-                    ? theme.colors.primary
-                    : theme.colors.dim
-                }
-                bold={index === sectionIndex}
-                underline={index === sectionIndex}
-              >
-                {section.title}
-              </Text>
-            ))}
-          </Box>
-
-          {/* Track list */}
-          {tracks.map((track, index) => {
-            const isSelected = index === trackIndex;
-            const artist = track.artists?.[0]?.name ?? "Unknown";
-            return (
-              <Box key={track.videoId}>
-                <Text
-                  color={isSelected ? theme.colors.primary : theme.colors.dim}
-                >
-                  {isSelected ? "▶ " : `${String(index + 1).padStart(2)}. `}
-                </Text>
-                <Text
-                  color={isSelected ? theme.colors.primary : theme.colors.text}
-                  bold={isSelected}
-                >
-                  {track.title}
-                </Text>
-                <Text color={theme.colors.dim}> — {artist}</Text>
-              </Box>
-            );
-          })}
+          <SectionTabs
+            titles={sections.map(section => section.title)}
+            activeIndex={sectionIndex}
+          />
+          {tracks.length === 0 ? (
+            <Notice>Nothing in this section.</Notice>
+          ) : (
+            <ScrollList
+              items={tracks}
+              selectedIndex={selectedIndex}
+              onVisibleRowsChange={setPageRows}
+              getKey={(track, index) => `${track.videoId}-${index}`}
+              renderItem={(track, index, selected) => (
+                <TrackRow
+                  track={withoutPlaceholderArtist(track)}
+                  selected={selected}
+                  position={index + 1}
+                  positionWidth={positionWidth}
+                  playing={playerState.currentTrack?.videoId === track.videoId}
+                />
+              )}
+            />
+          )}
         </>
       )}
-
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>
-          ←/→ Sections | ↑/↓ Tracks | Enter Play | Esc Back
-        </Text>
-      </Box>
-    </Box>
+    </Screen>
   );
 }

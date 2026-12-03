@@ -1,26 +1,47 @@
-import { Box, Text } from "ink";
-// Suggestions component
+// Suggestions: tracks picked to go with the one that is playing.
 import { startTransition, useCallback, useEffect, useState } from "react";
 
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
-import { useTheme } from "../../hooks/useTheme.ts";
-import { useYouTubeMusic } from "../../hooks/useYouTubeMusic.ts";
 import { getSmartRecommendations } from "../../services/youtube-music/smart-recommendations.service.ts";
 import type { Track } from "../../types/youtube-music.types.ts";
-import { truncate } from "../../utils/format.ts";
+import { formatKeys } from "../../utils/key-labels.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
+import TrackRow from "../shell/TrackRow.tsx";
+
+type Status = {
+  kind: "info" | "success" | "warning";
+  text: string;
+};
+
+function trackName(track: Track): string {
+  const artists = track.artists?.map(artist => artist.name).join(", ");
+  return artists ? `${artists} - ${track.title}` : track.title;
+}
 
 export default function Suggestions() {
-  const { theme } = useTheme();
   const { dispatch } = useNavigation();
   const { state: playerState, play, startRadio } = usePlayer();
-  const { isLoading: _isLoading } = useYouTubeMusic();
   const [suggestions, setSuggestions] = useState<Track[]>([]);
-  const [selectedIndex, setSelectedIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
+
+  const { selectedIndex, setSelectedIndex, setPageRows } = useListNavigation(
+    suggestions.length,
+    {
+      onSelect: index => {
+        const track = suggestions[index];
+        if (track) {
+          play(track);
+        }
+      },
+    },
+  );
 
   useEffect(() => {
     let active = true;
@@ -42,106 +63,81 @@ export default function Suggestions() {
     return () => {
       active = false;
     };
-  }, [playerState.currentTrack]);
-
-  const navigateUp = useCallback(() => {
-    setSelectedIndex(prev => Math.max(0, prev - 1));
-  }, []);
-
-  const navigateDown = useCallback(() => {
-    setSelectedIndex(prev => Math.min(suggestions.length - 1, prev + 1));
-  }, [suggestions.length]);
-
-  const playSelected = useCallback(() => {
-    const track = suggestions[selectedIndex];
-    if (track) {
-      play(track);
-    }
-  }, [selectedIndex, suggestions, play]);
+  }, [playerState.currentTrack, setSelectedIndex]);
 
   const startDiscovery = useCallback(() => {
     void import("../../services/radio/discovery-queue.service.ts").then(
       ({ DISCOVERY_RADIO_SEED }) => {
-        setStatusMessage("Starting Discovery Queue...");
+        setStatus({ kind: "info", text: "Starting Discovery Queue…" });
         void startRadio(DISCOVERY_RADIO_SEED).then(success => {
-          setStatusMessage(
+          setStatus(
             success
-              ? "Discovery Queue started"
-              : "No discovery tracks available",
+              ? { kind: "success", text: "Discovery Queue started." }
+              : { kind: "warning", text: "No discovery tracks available." },
           );
         });
       },
     );
   }, [startRadio]);
 
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
-  useKeyBinding(resolveKeybinding("SELECT"), playSelected);
   useKeyBinding(["d"], startDiscovery);
   useKeyBinding(resolveKeybinding("BACK"), () => {
     dispatch({ category: "GO_BACK" });
   });
 
-  if (isLoading) {
-    return <Text color={theme.colors.accent}>Loading suggestions...</Text>;
-  }
-
-  if (suggestions.length === 0) {
-    return (
-      <Box
-        flexDirection="column"
-        gap={1}
-      >
-        <Text color={theme.colors.dim}>No suggestions available</Text>
-        <Text color={theme.colors.dim}>
-          Press d to start Discovery Queue, Esc to go back
-        </Text>
-        {statusMessage ? (
-          <Text color={theme.colors.accent}>{statusMessage}</Text>
-        ) : null}
-      </Box>
-    );
-  }
+  const currentTrack = playerState.currentTrack;
+  const hasSuggestions = suggestions.length > 0;
+  const positionWidth = String(suggestions.length).length;
 
   return (
-    <Box
-      flexDirection="column"
-      gap={1}
+    <Screen
+      title="Suggestions"
+      meta={
+        isLoading
+          ? "loading"
+          : hasSuggestions
+            ? `${selectedIndex + 1}/${suggestions.length}`
+            : "empty"
+      }
+      hints={[
+        ...(hasSuggestions && !isLoading
+          ? ([[formatKeys(resolveKeybinding("SELECT")), "Play"]] as const)
+          : []),
+        ["d", "Discovery Queue"],
+      ]}
     >
-      <Text
-        bold
-        color={theme.colors.primary}
-      >
-        Suggestions based on: {playerState.currentTrack?.title}
-      </Text>
-
-      {suggestions.map((track, index) => {
-        const isSelected = index === selectedIndex;
-        return (
-          <Box
-            key={track.videoId}
-            paddingX={1}
-          >
-            <Text
-              backgroundColor={isSelected ? theme.colors.primary : undefined}
-              color={isSelected ? theme.colors.background : theme.colors.text}
-              bold={isSelected}
-            >
-              {index + 1}. {truncate(track.title, 40)} -{" "}
-              {track.artists?.map(a => a.name).join(", ")}
-            </Text>
-          </Box>
-        );
-      })}
-
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>
-          Arrows to navigate, Enter to play, d Discovery Queue, Esc to go back
-        </Text>
-      </Box>
-      {statusMessage ? (
-        <Text color={theme.colors.accent}>{statusMessage}</Text>
-      ) : null}
-    </Box>
+      {status ? <Notice kind={status.kind}>{status.text}</Notice> : null}
+      {isLoading ? (
+        <Notice>Loading suggestions…</Notice>
+      ) : !hasSuggestions ? (
+        <Notice>
+          {currentTrack
+            ? "No suggestions for this track."
+            : "Nothing is playing, so there is nothing to suggest from."}{" "}
+          Press d to start the Discovery Queue.
+        </Notice>
+      ) : (
+        <>
+          {currentTrack ? (
+            <Notice>Based on {trackName(currentTrack)}</Notice>
+          ) : null}
+          <ScrollList
+            items={suggestions}
+            selectedIndex={selectedIndex}
+            onVisibleRowsChange={setPageRows}
+            getKey={(track, index) => `${track.videoId}-${index}`}
+            renderItem={(track, index, selected) => (
+              <TrackRow
+                track={track}
+                selected={selected}
+                position={index + 1}
+                positionWidth={positionWidth}
+                playing={currentTrack?.videoId === track.videoId}
+              />
+            )}
+          />
+        </>
+      )}
+    </Screen>
   );
 }

@@ -104,6 +104,26 @@ describe("app shell", () => {
     // Views without their own hints still get the global ones.
     expect(getHints(VIEW.LYRICS).some(([key]) => key === "?")).toBe(true);
   });
+
+  test("a view's own hints replace the defaults and come first", () => {
+    const hints = getHints(VIEW.PLAYER, [["c", "Clear the queue"]]);
+    expect(hints[0]).toEqual(["c", "Clear the queue"]);
+    expect(hints.some(([, label]) => label === "Remove")).toBe(false);
+    expect(hints.some(([key]) => key === "Space")).toBe(true);
+  });
+
+  test("a global key the view reuses is shown once, with the view's meaning", () => {
+    const hints = getHints(VIEW.GENRES, [["←→", "Section"]]);
+    expect(hints.filter(([key]) => key === "←→")).toEqual([["←→", "Section"]]);
+  });
+
+  test("while a text field has the keyboard only the view's hints show", () => {
+    const own = [
+      ["Enter", "Save"],
+      ["Esc", "Cancel"],
+    ] as const;
+    expect(getHints(VIEW.PLAYLISTS, own, true)).toEqual(own);
+  });
 });
 
 describe("list views", () => {

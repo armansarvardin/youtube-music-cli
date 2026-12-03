@@ -1,8 +1,13 @@
+// Export playlists to files: pick the format, pick the playlist (or all of
+// them), then see where the files went.
+import { homedir } from "node:os";
+
 import { Box, Text } from "ink";
-// Export layout component for playlist export
 import { useCallback, useMemo, useState } from "react";
 
+import type { Hint } from "../../contexts/hints.context.tsx";
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useListNavigation } from "../../hooks/useListNavigation.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
 import { getConfigService } from "../../services/config/config.service.ts";
@@ -11,34 +16,118 @@ import {
   getExportService,
 } from "../../services/export/export.service.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import MenuRow from "../shell/MenuRow.tsx";
+import Notice from "../shell/Notice.tsx";
+import Screen from "../shell/Screen.tsx";
+import ScrollList from "../shell/ScrollList.tsx";
 
-const FORMATS: Array<{ key: ExportFormat; label: string }> = [
-  { key: "json", label: "JSON" },
-  { key: "m3u8", label: "M3U8" },
-  { key: "both", label: "Both (JSON + M3U8)" },
+type Step = "format" | "playlist" | "exporting" | "result";
+
+type ExportOutcome = {
+  playlistName: string;
+  success: boolean;
+  files: string[];
+  error?: string;
+};
+
+type ResultLine = {
+  kind: "exported" | "file" | "failed";
+  text: string;
+};
+
+const FORMATS: Array<{ key: ExportFormat; label: string; detail: string }> = [
+  { key: "json", label: "JSON", detail: "everything, for re-importing" },
+  { key: "m3u8", label: "M3U8", detail: "a playlist file other players read" },
+  { key: "both", label: "Both", detail: "JSON and M3U8" },
 ];
+const DEFAULT_FORMAT_INDEX = 2; // both
+
+const STEP_META: Record<Step, string> = {
+  format: "1/2 format",
+  playlist: "2/2 playlist",
+  exporting: "exporting",
+  result: "done",
+};
+
+const STEP_HINTS: Record<Step, readonly Hint[]> = {
+  format: [["Enter", "Next"]],
+  playlist: [
+    ["Enter", "Export"],
+    ["Esc", "Back"],
+  ],
+  exporting: [],
+  result: [["Enter", "Done"]],
+};
+
+/** One line per exported playlist, each followed by the files written. */
+export function toResultLines(results: readonly ExportOutcome[]): ResultLine[] {
+  const lines: ResultLine[] = [];
+  for (const result of results) {
+    if (result.success) {
+      lines.push({ kind: "exported", text: result.playlistName });
+      for (const file of result.files) {
+        lines.push({ kind: "file", text: file });
+      }
+    } else {
+      lines.push({
+        kind: "failed",
+        text: `${result.playlistName}: ${result.error ?? "failed"}`,
+      });
+    }
+  }
+  return lines;
+}
+
+/** "~/..." instead of the full home directory. */
+function shortenPath(path: string): string {
+  const home = homedir();
+  return home && path.startsWith(`${home}/`)
+    ? `~${path.slice(home.length)}`
+    : path;
+}
+
+/** A written file. A long path loses its start, never the file name. */
+function FileRow({ selected, path }: { selected: boolean; path: string }) {
+  const { theme } = useTheme();
+
+  return (
+    <Box width="100%">
+      <Box flexShrink={0}>
+        <Text
+          bold
+          color={theme.colors.accent}
+        >
+          {selected ? "> " : "  "}
+        </Text>
+        <Text>{"   "}</Text>
+      </Box>
+      <Box
+        flexGrow={1}
+        flexBasis={0}
+        height={1}
+        overflow="hidden"
+      >
+        <Text
+          color={selected ? undefined : theme.colors.dim}
+          wrap="truncate-start"
+        >
+          {shortenPath(path)}
+        </Text>
+      </Box>
+    </Box>
+  );
+}
 
 export default function ExportLayout() {
-  const { theme } = useTheme();
   const { dispatch } = useNavigation();
   const config = getConfigService();
   const exportService = getExportService();
 
-  const [step, setStep] = useState<
-    "format" | "playlist" | "exporting" | "result"
-  >("format");
-  const [selectedFormat, setSelectedFormat] = useState(2); // Default to 'both'
-  const [selectedPlaylist, setSelectedPlaylist] = useState(-1); // -1 means "Export All"
-  const [results, setResults] = useState<
-    Array<{
-      playlistName: string;
-      success: boolean;
-      files: string[];
-      error?: string;
-    }>
-  >([]);
+  const [step, setStep] = useState<Step>("format");
+  const [results, setResults] = useState<ExportOutcome[]>([]);
 
   const playlists = useMemo(() => config.get("playlists") || [], [config]);
+  const resultLines = useMemo(() => toResultLines(results), [results]);
 
   const goBack = useCallback(() => {
     if (step === "format") {
@@ -51,274 +140,172 @@ export default function ExportLayout() {
     }
   }, [step, dispatch]);
 
-  const selectFormat = useCallback(() => {
-    setStep("playlist");
-  }, []);
+  const { selectedIndex: selectedFormat, setPageRows: setFormatPageRows } =
+    useListNavigation(FORMATS.length, {
+      enabled: step === "format",
+      initialIndex: DEFAULT_FORMAT_INDEX,
+    });
 
-  const startExport = useCallback(async () => {
-    setStep("exporting");
+  // `playlistIndex` -1 means "all playlists".
+  const startExport = useCallback(
+    async (playlistIndex: number) => {
+      setStep("exporting");
 
-    const format = FORMATS[selectedFormat]!.key;
+      const format = FORMATS[selectedFormat]!.key;
 
-    try {
-      if (selectedPlaylist === -1) {
-        // Export all playlists
-        const exportResults = await exportService.exportAllPlaylists(
-          playlists,
+      try {
+        if (playlistIndex === -1) {
+          const exportResults = await exportService.exportAllPlaylists(
+            playlists,
+            {
+              format,
+            },
+          );
+          setResults(exportResults);
+        } else {
+          const result = await exportService.exportPlaylist(
+            playlists[playlistIndex]!,
+            {
+              format,
+            },
+          );
+          setResults([result]);
+        }
+      } catch (error) {
+        setResults([
           {
-            format,
+            playlistName: "Error",
+            success: false,
+            files: [],
+            error: error instanceof Error ? error.message : String(error),
           },
-        );
-        setResults(exportResults);
-      } else {
-        // Export single playlist
-        const result = await exportService.exportPlaylist(
-          playlists[selectedPlaylist]!,
-          {
-            format,
-          },
-        );
-        setResults([result]);
+        ]);
+      } finally {
+        setStep("result");
       }
-    } catch (error) {
-      setResults([
-        {
-          playlistName: "Error",
-          success: false,
-          files: [],
-          error: error instanceof Error ? error.message : String(error),
-        },
-      ]);
-    } finally {
-      setStep("result");
-    }
-  }, [selectedFormat, selectedPlaylist, playlists, exportService]);
+    },
+    [selectedFormat, playlists, exportService],
+  );
 
-  // Keyboard bindings
-  useKeyBinding(resolveKeybinding("UP"), () => {
-    if (step === "format") {
-      setSelectedFormat(prev => Math.max(0, prev - 1));
-    } else if (step === "playlist") {
-      setSelectedPlaylist(prev => Math.max(-1, prev - 1));
-    }
-  });
+  // Row 0 is "all playlists"; the playlists follow.
+  const { selectedIndex: selectedRow, setPageRows: setPlaylistPageRows } =
+    useListNavigation(playlists.length + 1, { enabled: step === "playlist" });
+  const selectedPlaylist = selectedRow - 1;
 
-  useKeyBinding(resolveKeybinding("DOWN"), () => {
-    if (step === "format") {
-      setSelectedFormat(prev => Math.min(FORMATS.length - 1, prev + 1));
-    } else if (step === "playlist") {
-      setSelectedPlaylist(prev =>
-        Math.min(
-          playlists.length - 1,
-          prev === -1 && playlists.length > 0 ? 0 : prev + 1,
-        ),
-      );
-    }
-  });
+  const { selectedIndex: selectedLine, setPageRows: setResultPageRows } =
+    useListNavigation(resultLines.length, {
+      enabled: step === "result" && resultLines.length > 0,
+    });
 
   useKeyBinding(resolveKeybinding("SELECT"), () => {
-    if (step === "format") selectFormat();
-    else if (step === "playlist") startExport();
+    if (step === "format") setStep("playlist");
+    else if (step === "playlist") void startExport(selectedPlaylist);
     else if (step === "result") goBack();
   });
 
   useKeyBinding(resolveKeybinding("BACK"), goBack);
 
+  const failures = results.filter(result => !result.success).length;
+
   return (
-    <Box
-      flexDirection="column"
-      gap={1}
-      paddingX={1}
+    <Screen
+      title="Export"
+      meta={STEP_META[step]}
+      hints={STEP_HINTS[step]}
     >
-      {/* Header */}
-      <Box
-        borderStyle="double"
-        borderColor={theme.colors.secondary}
-        paddingX={1}
-        marginBottom={1}
-      >
-        <Text
-          bold
-          color={theme.colors.primary}
-        >
-          Export Playlists
-        </Text>
-      </Box>
-
-      {/* Step: Format selection */}
-      {step === "format" && (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Text color={theme.colors.dim}>Select export format:</Text>
-          {FORMATS.map((format, index) => (
-            <Box
-              key={format.key}
-              paddingX={1}
-            >
-              <Text
-                backgroundColor={
-                  index === selectedFormat ? theme.colors.primary : undefined
-                }
-                color={
-                  index === selectedFormat
-                    ? theme.colors.background
-                    : theme.colors.text
-                }
-                bold={index === selectedFormat}
-              >
-                {index === selectedFormat ? "► " : "  "}
-                {format.label}
-              </Text>
-            </Box>
-          ))}
-          {playlists.length === 0 && (
-            <Box
-              marginTop={1}
-              paddingX={1}
-            >
-              <Text color={theme.colors.error}>
-                No playlists found. Create or import playlists first.
-              </Text>
-            </Box>
+      {step === "format" ? (
+        <>
+          {playlists.length === 0 ? (
+            <Notice kind="error">
+              No playlists yet. Create or import one first.
+            </Notice>
+          ) : (
+            <Notice>Which file format?</Notice>
           )}
-        </Box>
-      )}
+          <ScrollList
+            items={FORMATS}
+            selectedIndex={selectedFormat}
+            onVisibleRowsChange={setFormatPageRows}
+            getKey={format => format.key}
+            renderItem={(format, _index, selected) => (
+              <MenuRow
+                selected={selected}
+                label={format.label}
+                detail={format.detail}
+              />
+            )}
+          />
+        </>
+      ) : null}
 
-      {/* Step: Playlist selection */}
-      {step === "playlist" && (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Text color={theme.colors.dim}>Select playlist to export:</Text>
-          {/* Export All option */}
-          <Box paddingX={1}>
-            <Text
-              backgroundColor={
-                selectedPlaylist === -1 ? theme.colors.primary : undefined
-              }
-              color={
-                selectedPlaylist === -1
-                  ? theme.colors.background
-                  : theme.colors.text
-              }
-              bold={selectedPlaylist === -1}
-            >
-              {selectedPlaylist === -1 ? "► " : "  "}
-              Export All ({playlists.length} playlists)
-            </Text>
-          </Box>
-          {/* Individual playlists */}
-          {playlists.map((playlist, index) => (
-            <Box
-              key={playlist.playlistId}
-              paddingX={1}
-            >
-              <Text
-                backgroundColor={
-                  index === selectedPlaylist ? theme.colors.primary : undefined
-                }
-                color={
-                  index === selectedPlaylist
-                    ? theme.colors.background
-                    : theme.colors.text
-                }
-                bold={index === selectedPlaylist}
-              >
-                {index === selectedPlaylist ? "► " : "  "}
-                {playlist.name} ({playlist.tracks.length} tracks)
-              </Text>
-            </Box>
-          ))}
-        </Box>
-      )}
-
-      {/* Step: Exporting */}
-      {step === "exporting" && (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Text color={theme.colors.primary}>Exporting...</Text>
-          <Text color={theme.colors.dim}>
-            {selectedPlaylist === -1
-              ? `Exporting ${playlists.length} playlists...`
-              : `Exporting ${playlists[selectedPlaylist]?.name || "playlist"}...`}
-          </Text>
-        </Box>
-      )}
-
-      {/* Step: Result */}
-      {step === "result" && (
-        <Box
-          flexDirection="column"
-          gap={1}
-        >
-          <Box paddingX={1}>
-            <Text
-              color={theme.colors.success}
-              bold
-            >
-              Export completed!
-            </Text>
-          </Box>
-          {results.map((result, index) => (
-            <Box
-              key={index}
-              flexDirection="column"
-              gap={1}
-              paddingX={1}
-            >
-              {result.success ? (
-                <>
-                  <Text color={theme.colors.success}>
-                    ✓ {result.playlistName}
-                  </Text>
-                  {result.files.length > 0 && (
-                    <Box
-                      flexDirection="column"
-                      paddingLeft={2}
-                    >
-                      <Text color={theme.colors.dim}>Exported to:</Text>
-                      {result.files.map(file => (
-                        <Text
-                          key={file}
-                          color={theme.colors.primary}
-                        >
-                          • {file}
-                        </Text>
-                      ))}
-                    </Box>
-                  )}
-                </>
+      {step === "playlist" ? (
+        <>
+          <Notice>Which playlist?</Notice>
+          <ScrollList
+            items={[null, ...playlists]}
+            selectedIndex={selectedRow}
+            onVisibleRowsChange={setPlaylistPageRows}
+            getKey={(playlist, index) => playlist?.playlistId ?? `all-${index}`}
+            renderItem={(playlist, _index, selected) =>
+              playlist ? (
+                <MenuRow
+                  selected={selected}
+                  label={playlist.name}
+                  trailing={`${playlist.tracks.length} tracks`}
+                />
               ) : (
-                <Text color={theme.colors.error}>
-                  ✗ {result.playlistName}: {result.error}
-                </Text>
-              )}
-            </Box>
-          ))}
-          <Box
-            marginTop={1}
-            paddingX={1}
-          >
-            <Text color={theme.colors.dim}>Press Enter to continue</Text>
-          </Box>
-        </Box>
-      )}
+                <MenuRow
+                  selected={selected}
+                  label="All playlists"
+                  trailing={`${playlists.length} playlists`}
+                />
+              )
+            }
+          />
+        </>
+      ) : null}
 
-      {/* Help text */}
-      {step !== "exporting" && step !== "result" && (
-        <Box marginTop={1}>
-          <Text color={theme.colors.dim}>
-            {step === "format"
-              ? "↑↓ to select, Enter to continue, Esc/q to go back"
-              : "↑↓ to select, Enter to export, Esc to go back"}
-          </Text>
-        </Box>
-      )}
-    </Box>
+      {step === "exporting" ? (
+        <Notice kind="warning">
+          {selectedPlaylist === -1
+            ? `Exporting ${playlists.length} playlists…`
+            : `Exporting ${playlists[selectedPlaylist]?.name || "playlist"}…`}
+        </Notice>
+      ) : null}
+
+      {step === "result" ? (
+        <>
+          {failures === 0 ? (
+            <Notice kind="success">✓ Export finished</Notice>
+          ) : (
+            <Notice kind="error">
+              Export finished with {failures}{" "}
+              {failures === 1 ? "failure" : "failures"}
+            </Notice>
+          )}
+          <ScrollList
+            items={resultLines}
+            selectedIndex={selectedLine}
+            onVisibleRowsChange={setResultPageRows}
+            getKey={(_line, index) => String(index)}
+            renderItem={(line, _index, selected) =>
+              line.kind === "file" ? (
+                <FileRow
+                  selected={selected}
+                  path={line.text}
+                />
+              ) : (
+                <MenuRow
+                  selected={selected}
+                  icon={line.kind === "exported" ? "✓" : "✗"}
+                  label={line.text}
+                  active={line.kind === "exported"}
+                />
+              )
+            }
+          />
+        </>
+      ) : null}
+    </Screen>
   );
 }

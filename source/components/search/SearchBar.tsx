@@ -1,5 +1,4 @@
 import { Box, Text, useInput } from "ink";
-import TextInput from "ink-text-input";
 import React, { useCallback, useState } from "react";
 
 import { useKeyboardBlocker } from "../../hooks/useKeyboardBlocker.tsx";
@@ -8,6 +7,7 @@ import { useNavigation } from "../../hooks/useNavigation.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
 import { getConfigService } from "../../services/config/config.service.ts";
 import { SEARCH_TYPE } from "../../utils/constants.ts";
+import InputLine from "../shell/InputLine.tsx";
 
 type Props = {
   onInput: (input: string) => void;
@@ -18,7 +18,9 @@ type Props = {
 function SearchBar({ onInput, isActive = true, tabEnabled = true }: Props) {
   const { theme } = useTheme();
   const { state: navState, dispatch } = useNavigation();
-  const [input, setInput] = useState("");
+  // Start from the query the screen was opened with (search history, CLI
+  // flag) so the field shows what the results below belong to.
+  const [input, setInput] = useState(() => navState.searchQuery ?? "");
   const config = getConfigService();
 
   const searchTypes = Object.values(SEARCH_TYPE);
@@ -67,45 +69,39 @@ function SearchBar({ onInput, isActive = true, tabEnabled = true }: Props) {
   useKeyboardBlocker(isActive);
 
   return (
-    <Box flexDirection="column">
-      <Box>
-        <Text
-          bold
-          color={theme.colors.accent}
-        >
-          {isActive ? "> " : "  "}
+    <Box
+      flexDirection="column"
+      flexShrink={0}
+    >
+      <InputLine
+        label="Find"
+        value={input}
+        onChange={setInput}
+        onSubmit={handleSubmit}
+        placeholder="type and press Enter"
+        focus={isActive}
+      />
+      <Box
+        height={1}
+        overflow="hidden"
+      >
+        <Text wrap="truncate-end">
+          <Text color={theme.colors.dim}>{"  "}Type </Text>
+          {searchTypes.map(type => (
+            <Text
+              key={type}
+              color={
+                navState.searchType === type
+                  ? theme.colors.accent
+                  : theme.colors.dim
+              }
+              bold={navState.searchType === type}
+            >
+              {navState.searchType === type ? `[${type}]` : ` ${type} `}
+            </Text>
+          ))}
+          <Text color={theme.colors.dim}> Tab</Text>
         </Text>
-        <Text bold>Find </Text>
-        {isActive ? (
-          <TextInput
-            value={input}
-            onChange={setInput}
-            onSubmit={handleSubmit}
-            placeholder="type and press Enter"
-            focus={isActive}
-          />
-        ) : (
-          <Text color={input ? undefined : theme.colors.dim}>
-            {input || "type and press Enter"}
-          </Text>
-        )}
-      </Box>
-      <Box>
-        <Text color={theme.colors.dim}>{"  "}Type </Text>
-        {searchTypes.map(type => (
-          <Text
-            key={type}
-            color={
-              navState.searchType === type
-                ? theme.colors.accent
-                : theme.colors.dim
-            }
-            bold={navState.searchType === type}
-          >
-            {navState.searchType === type ? `[${type}]` : ` ${type} `}
-          </Text>
-        ))}
-        <Text color={theme.colors.dim}> Tab</Text>
       </Box>
     </Box>
   );
