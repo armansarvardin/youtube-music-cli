@@ -1,184 +1,170 @@
 <div align="center">
 
-# 🎵 youtube-music-cli
+# Y T · M U S I C
 
-A powerful Terminal User Interface (TUI) music player for YouTube Music
+**A full-screen, cliamp-style terminal player for YouTube Music**
 
-<p align="center">
-  <img src="assets/player-preview.gif" alt="youtube-music-cli terminal preview" width="800">
+<p>
+  <a href="https://github.com/involvex/youtube-music-cli"><img alt="Fork of involvex/youtube-music-cli" src="https://img.shields.io/badge/fork%20of-involvex%2Fyoutube--music--cli-7aa2f7?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-9ece6a?style=flat-square"></a>
+  <img alt="Built with Ink, React and Bun" src="https://img.shields.io/badge/built%20with-Ink%20%C2%B7%20React%20%C2%B7%20Bun-bb9af7?style=flat-square">
+  <img alt="Plays through mpv and yt-dlp" src="https://img.shields.io/badge/plays%20through-mpv%20%2B%20yt--dlp-e0af68?style=flat-square">
 </p>
 
-[![npm version](https://img.shields.io/npm/v/@involvex/youtube-music-cli.svg)](https://www.npmjs.com/package/@involvex/youtube-music-cli)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+<img src="assets/screenshots/queue.png" alt="The queue screen: the playing track, a live spectrum, a seek bar, the queue, and a player status panel" width="880">
 
-[Features](#features) • [Installation](#installation) • [Usage](#usage) • [Plugins](#plugins) • [Documentation](https://involvex.github.io/youtube-music-cli)
+[What's different](#whats-different) · [Screens](#screens) · [Install](#install) · [Keys](#keys) · [Status](#status) · [Credits](#credits)
 
 </div>
 
 ---
 
-## Features
+This is a fork of [involvex/youtube-music-cli](https://github.com/involvex/youtube-music-cli). Everything under the hood is upstream's work: search, playback through mpv, your library, downloads, plugins. What changes is the interface.
 
-- 🎨 **Beautiful TUI** - Rich terminal interface built with React and Ink
-- 🔍 **Search** - Find songs, albums, artists, and playlists
-- 📋 **Queue Management** - Build and manage your playback queue
-- ❤️ **Favorites** - Mark tracks as favorites with `f` and view them with `Shift+F`
-- 🔀 **Shuffle & Repeat** - Multiple playback modes
-- 🎚️ **Volume Control** - Fine-grained volume adjustment
-- 💡 **Smart Suggestions** - Discover related tracks
-- 🎨 **Themes** - Dark, Light, Midnight, Matrix themes
-- 🔌 **Plugin System** - Extend functionality with plugins
-- ⌨️ **Keyboard-Driven** - Efficient vim-style navigation
-- 🖥️ **Immersive Mode** - Fullscreen Windows TUI with audio visualizer and disco effects
-- 🌐 **Web Companion** - Browser UI with synced playback controls (`--web`); included in every production build
-- 🔗 **Playlist Sync** - Sync YouTube Music playlists to local config with `ymc sync`; search and list saved playlists
-- 💾 **Downloads** - Save tracks/playlists/artists with `Shift+D` or `ymc download` (cancel + yt-dlp resume)
-- 📊 **Listening Stats** - Press `o` for totals, top tracks/artists, streaks; share with `S` / `E` or `ymc stats --share`
-- 🏷️ **Metadata Tagging** - Auto-tag title/artist/album with optional cover art
-- ⚡️ **Shell Completions** - `ymc completions <bash|zsh|powershell|fish>` emits scripts you can source or save so the CLI (also available as `ymc`) tab-completes subcommands and flags
+The original draws into your scrollback, and several of its screens are taller than the terminal, so the selection walks off screen and the mouse wheel scrolls the whole player away. This version takes the full window, keeps the player in view at all times, and makes every redesigned list fit the space it has. The look is borrowed from [cliamp](https://github.com/bjarneo/cliamp).
 
-## Support the Project
+## What's different
 
-If you find youtube-music-cli useful, consider supporting its development:
+- **Full screen.** It runs on the terminal's alternate screen, like vim or htop, and your shell comes back untouched when you quit. The mouse wheel moves the selection instead of scrolling the interface out of view.
+- **A player deck that never leaves.** The track, time, status, spectrum and seek bar sit above every screen, so you always see what is playing.
+- **A live spectrum.** A real FFT of the audio, not an animation. [How it works](#the-spectrum) and how to turn it off are below.
+- **Lists that fit and follow.** Each redesigned list sizes itself to the room it has and scrolls to keep the selection on screen. `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` all work.
+- **Playback keys on every screen.** Pause, skip, volume, shuffle and repeat no longer depend on which screen you are on, and `←` `→` now seek.
+- **One line of hints.** The bottom line shows the current screen's keys first, then the global ones. `?` opens a scrollable list of every key.
+- **It adapts to the window.** The spectrum shrinks and then hides on short terminals, and the status panel appears once there is room for it. Checked from 70×16 up to 160×50.
 
-- ☕ [Buy Me a Coffee](https://buymeacoffee.com/involvex)
-- 🪙 [PayPal](https://paypal.me/involvex)
-- ⌨️ [GitHub Sponsors](https://github.com/sponsors/involvex?sponsor=1)
+A few fixes came along with the redesign:
 
-Your support helps keep this project alive and improving!
+- `Ctrl+C` now ends the process instead of leaving it running in the background.
+- A slow stream lookup is no longer reported as "Playback stopped unexpectedly".
+- `Enter` on a queued track plays it even when playback was paused.
 
-## Roadmap
+## Screens
 
-Visit [`SUGGESTIONS.md`](SUGGESTIONS.md) for the backlog and [`docs/roadmap.md`](docs/roadmap.md) for current focus (two-way playlist sync). Discovery Queue shipped in 0.3.11; downloads enhancement in 0.3.12; background OAuth refresh and playlist pull diffs are in tree.
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/browse.png" alt="Browse: every destination in one list, with its shortcut on the right"></td>
+    <td width="50%"><img src="assets/screenshots/search.png" alt="Search: the query, the search type, filters, and ten results"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Browse</b><br>Everywhere you can go, with the key that jumps straight there.</td>
+    <td align="center"><b>Search</b><br>Songs, albums, artists and playlists, with filters.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/settings.png" alt="Settings: one setting per line with the selected one highlighted"></td>
+    <td><img src="assets/screenshots/keys.png" alt="Keys: a scrollable list of every shortcut, grouped by purpose"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Settings</b><br>One line per setting, all 35 reachable.</td>
+    <td align="center"><b>Keys</b><br>Every shortcut in one scrollable list.</td>
+  </tr>
+</table>
 
-## What's new in 0.1.0
+<p align="center">
+  <img src="assets/screenshots/compact.png" alt="The queue in an 80 by 24 terminal: the spectrum is hidden and everything still fits" width="560"><br>
+  <b>Small terminals</b><br>At 80×24 the spectrum steps aside and the list takes the space.
+</p>
 
-- Bundled **web companion** (`--web` / `--web-only`) — no extra build step
-- Live streams + radio, Win32 immersive, and playback reliability fixes from the 0.0.x centennial era
-- Full highlight reel: [`docs/releases/v0.1.0.md`](docs/releases/v0.1.0.md)
+<sub>The screenshots are rendered from real terminal captures of the running app, shown in Tokyo Night colours. The session was kept silent, so the spectrum in them is fed by a test signal rather than the listed track.</sub>
 
-## Prerequisites
+Colours come from your terminal's own palette, so the player matches whatever theme you use. The four built-in themes (Settings → Theme) pick different palette slots.
 
-**Required:**
+## Install
 
-- [mpv](https://mpv.io/) - Media player for audio playback
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) - YouTube audio extraction
+You need:
 
-### Installing Prerequisites
-
-<details>
-<summary><b>Windows</b></summary>
-
-```bash
-# With Scoop
-scoop install mpv yt-dlp
-
-# With Chocolatey
-choco install mpv yt-dlp
-```
-
-</details>
-
-<details>
-<summary><b>macOS</b></summary>
+- [mpv](https://mpv.io/) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for playback
+- [Bun](https://bun.sh/) to build (built and tested with 1.4.5)
+- Optionally `parec` (PulseAudio or PipeWire's pulse layer) or `pw-record` for the spectrum
 
 ```bash
-brew install mpv yt-dlp
-```
-
-</details>
-
-<details>
-<summary><b>Linux</b></summary>
-
-```bash
-# Ubuntu/Debian
-sudo apt install mpv
-pip install yt-dlp
-
-# Arch Linux
-sudo pacman -S mpv yt-dlp
-
-# Fedora
-sudo dnf install mpv yt-dlp
-```
-
-</details>
-
-## Installation
-
-### Install Script (standalone binary — no Node/Bun required)
-
-Downloads the latest GitHub Release binary into `~/.local/bin` (Windows: `%USERPROFILE%\.local\bin`). Falls back to bun/npm if the download fails. Use `--from-npm` to skip the binary and install from the registry.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/involvex/youtube-music-cli/main/scripts/install.sh | bash
-```
-
-```powershell
-iwr https://raw.githubusercontent.com/involvex/youtube-music-cli/main/scripts/install.ps1 | iex
-```
-
-### GitHub Releases
-
-Manual download: https://github.com/involvex/youtube-music-cli/releases
-
-Release assets (prefer the platform-specific name; install scripts fall back to legacy names):
-
-| Platform            | Asset                                                                 |
-| ------------------- | --------------------------------------------------------------------- |
-| Windows x64         | `youtube-music-cli-windows-x64.exe` (legacy: `youtube-music-cli.exe`) |
-| Linux x64           | `youtube-music-cli-linux-x64` (legacy: `youtube-music-cli`)           |
-| Linux ARM64         | `youtube-music-cli-linux-arm64` (Raspberry Pi 64-bit / Graviton)      |
-| macOS Apple Silicon | `youtube-music-cli-darwin-arm64`                                      |
-| macOS Intel         | `youtube-music-cli-darwin-x64`                                        |
-
-Raspberry Pi (64-bit OS only): use the install script or `youtube-music-cli-linux-arm64`, then `ymc --web-only --host 0.0.0.0` (still needs `mpv` / `yt-dlp` on the Pi). 32-bit Raspberry Pi OS is not supported.
-
-Immersive Win32 build (`ymc-win32.exe`) is separate (`bun run build:win32`) and is not the default install-script binary.
-
-> **Note for Linux packagers:** The compiled binaries are produced by `bun build --compile` and **must not be stripped** (e.g., `strip`, `dh_strip`, pacman's automatic stripping). The `strip` command removes embedded JS/TS code, not just debug symbols, causing the binary to fall back to the raw Bun runtime. For Arch Linux, use `options=('!strip')` in your `PKGBUILD`. For Nix, use `stdenvNoCC.mkDerivation` or set `dontStrip = true`. For dpkg/RPM, exclude the binary from the strip phase. The npm package (`@involvex/youtube-music-cli`) does not have this limitation.
-
-### Package managers (bun / npm)
-
-```bash
-bun install -g @involvex/youtube-music-cli
-# or
-npm install -g @involvex/youtube-music-cli
-```
-
-### Homebrew
-
-```bash
-brew tap involvex/youtube-music-cli https://github.com/involvex/youtube-music-cli.git
-brew install youtube-music-cli
-```
-
-### Scoop (Windows)
-
-```powershell
-scoop bucket add ymc https://github.com/involvex/scoop-ymc
-scoop install youtube-music-cli
-```
-
-This installs both `youtube-music-cli` and `ymc` commands.
-
-### From Source
-
-```bash
-git clone https://github.com/involvex/youtube-music-cli.git
+git clone https://github.com/armansarvardin/youtube-music-cli.git
 cd youtube-music-cli
-
-# With bun (recommended for development)
 bun install
-bun run build
-bun link
-
-# With npm
-npm install
-npm run build
-npm link
+bun run scripts/build-cli.ts
+install -Dm755 dist/youtube-music-cli ~/.local/bin/ymc
 ```
+
+Then run `ymc`. Make sure `~/.local/bin` is on your `PATH`.
+
+> [!NOTE]
+> Upstream's install script, npm package, Homebrew formula and Scoop bucket install the **original** interface, not this one. Build from this repository to get the redesign.
+
+Built and tested on Linux (Arch, in kitty and tmux). Nothing in the interface code is specific to Linux, but macOS and Windows have not been tried with this fork, and the spectrum needs PulseAudio or PipeWire.
+
+For development, `bun run dev` starts the app from source. `bun test`, `bun run lint`, `bun run typecheck` and `bun run format:check` are the checks CI runs.
+
+### The spectrum
+
+mpv plays the audio, so the interface never sees the samples. Like [cava](https://github.com/karlstav/cava), the player records the monitor of your default output device with `parec` (or `pw-record`) and runs an FFT over the most recent samples. That has three consequences worth knowing:
+
+- It only records while this player is playing, and stops when you pause.
+- It hears the whole output device, so other programs' sound moves the bars too.
+- Without either tool the spectrum is simply not shown; nothing else changes.
+
+Turn it off in **Settings → Spectrum Visualizer**.
+
+The bars are painted straight onto the terminal rather than going through the UI renderer, which keeps the cost low: about 1% of one CPU core on the machine this was built on.
+
+## Keys
+
+Press `?` in the app for the full list. Every binding can be changed in **Settings → Custom Keybindings**.
+
+**Playback** (works on every screen)
+
+| Key                   | Action                     |
+| --------------------- | -------------------------- |
+| `Space`               | Play / pause               |
+| `n` / `b`             | Next / previous track      |
+| `←` / `→`             | Seek 5 seconds             |
+| `Shift+←` / `Shift+→` | Seek 30 seconds            |
+| `+` / `-`             | Volume up / down           |
+| `<` / `>`             | Slower / faster            |
+| `Shift+S`             | Shuffle                    |
+| `r`                   | Repeat: off, all, one      |
+| `Shift+A`             | Autoplay                   |
+| `f`                   | Favorite the playing track |
+| `Shift+E`             | Cycle equalizer preset     |
+
+**Moving around**
+
+| Key                | Action                                         |
+| ------------------ | ---------------------------------------------- |
+| `↑` `↓` or `k` `j` | Move the selection (the mouse wheel works too) |
+| `PgUp` / `PgDn`    | Move a page                                    |
+| `Home` / `End`     | First / last row                               |
+| `Enter`            | Open or play the selected row                  |
+| `Esc`              | Back                                           |
+| `q`                | Back, or quit from the first screen            |
+| `Ctrl+C`           | Quit                                           |
+
+**Screens**
+
+| Key | Screen    | Key       | Screen   |
+| --- | --------- | --------- | -------- |
+| `1` | Queue     | `/`       | Search   |
+| `2` | Browse    | `,`       | Settings |
+| `3` | Search    | `?`       | Keys     |
+| `4` | Favorites | `l`       | Lyrics   |
+| `5` | Playlists | `Shift+H` | History  |
+
+In the queue, `Enter` plays the selected track, `d` removes it and `c` clears the queue.
+
+Two defaults differ from upstream: `←` `→` used to be previous / next (that is now only `b` / `n`), and `q` used to quit only from the player screen.
+
+## Status
+
+Redesigned so far: the shell (deck, status panel, hint bar), Queue, Browse, Keys and Settings, plus the header and input of Search.
+
+Still in their original look, shown inside the new frame: Favorites, Playlists, History, Radio, Live Streams, Lyrics, Stats, Plugins, Explore, Genres, Trending, New Releases, Suggestions, Offline, Account Library, Mood Radio, the AI screens, Import / Export, the key-binding editor, and the result rows in Search. They work and stay within the window; they just have not been restyled yet.
+
+The mini player (`v`) and the Windows immersive mode (`--win32`) are unchanged.
+
+---
+
+# Everything else
+
+The rest of this page is upstream's documentation for the parts this fork does not change. Commands are written as `youtube-music-cli`; use `ymc` if you installed it under that name as above.
 
 ## Usage
 
@@ -375,52 +361,6 @@ youtube-music-cli search "lofi beats" --headless
 youtube-music-cli play dQw4w9WgXcQ --shuffle
 ```
 
-## Keyboard Shortcuts
-
-### Global
-
-| Key       | Action          |
-| --------- | --------------- |
-| `?`       | Show help       |
-| `/`       | Search          |
-| `p`       | Plugins manager |
-| `Shift+F` | Favorites view  |
-| `o`       | Listening stats |
-| `g`       | Suggestions     |
-| `,`       | Settings        |
-| `Esc`     | Go back         |
-| `q`       | Quit            |
-
-### Playback
-
-| Key       | Action            |
-| --------- | ----------------- |
-| `Space`   | Play / Pause      |
-| `n` / `→` | Next track        |
-| `b` / `←` | Previous track    |
-| `Shift+→` | Seek forward 10s  |
-| `Shift+←` | Seek backward 10s |
-| `=`       | Volume up         |
-| `-`       | Volume down       |
-| `f`       | Toggle favorite   |
-| `s`       | Toggle shuffle    |
-| `r`       | Cycle repeat mode |
-
-### Navigation
-
-| Key       | Action    |
-| --------- | --------- |
-| `↑` / `k` | Move up   |
-| `↓` / `j` | Move down |
-| `Enter`   | Select    |
-| `Esc`     | Back      |
-
-### Downloads
-
-| Key       | Action                                                  |
-| --------- | ------------------------------------------------------- |
-| `Shift+D` | Download selected song/artist/playlist or playlist view |
-
 ## Plugins
 
 Extend youtube-music-cli with plugins!
@@ -553,57 +493,12 @@ If rendering looks wrong, try resizing your terminal window or restarting the ap
 2. Verify the plugin is enabled: `youtube-music-cli plugins list`
 3. Check logs for errors
 
-## Contributing
+## Credits
 
-Contributions are welcome!
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/my-feature`
-3. Make your changes
-4. Run tests: `bun run test`
-5. Commit: `git commit -m 'feat: add my feature'`
-6. Push: `git push origin feature/my-feature`
-7. Open a Pull Request
-
-### Development
-
-```bash
-# Install dependencies
-bun install
-
-# Run in development mode
-bun run dev
-
-# Build
-bun run build
-
-# Lint and format (bun fmt — see bunfig.toml [fmt])
-bun run lint:fix
-bun run format
-
-# Type check
-bun run typecheck
-```
-
-## Tech Stack
-
-- **Runtime:** Node.js 18+ / [Bun](https://bun.sh/)
-- **UI Framework:** [Ink](https://github.com/vadimdemedes/ink) (React for CLI)
-- **Language:** TypeScript
-- **Formatting:** `bun fmt` (`bunfig.toml`)
-- **Audio:** mpv + yt-dlp
-- **API:** YouTube Music Innertube API
+- [involvex/youtube-music-cli](https://github.com/involvex/youtube-music-cli) by [involvex](https://github.com/involvex) is the player this fork is built on. If you find it useful, [sponsor the original author](https://github.com/sponsors/involvex).
+- [cliamp](https://github.com/bjarneo/cliamp) by bjarneo is where the look comes from.
+- [Ink](https://github.com/vadimdemedes/ink) renders the interface, and [mpv](https://mpv.io/) with [yt-dlp](https://github.com/yt-dlp/yt-dlp) plays the music.
 
 ## License
 
-MIT © [Involvex](https://github.com/involvex)
-
----
-
-<div align="center">
-
-**[Documentation](https://involvex.github.io/youtube-music-cli)** • **[Report Bug](https://github.com/involvex/youtube-music-cli/issues)** • **[Request Feature](https://github.com/involvex/youtube-music-cli/issues)**
-
-Made with ❤️ for music lovers
-
-</div>
+MIT, the same as upstream. See [LICENSE](LICENSE).
