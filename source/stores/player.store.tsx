@@ -14,6 +14,7 @@ import { getMprisService } from "../services/mpris/mpris.service.ts";
 import { getNotificationService } from "../services/notification/notification.service.ts";
 import {
   loadPlayerState,
+  type PersistedPlayerState,
   savePlayerState,
   savePlayerStateSync,
 } from "../services/player-state/player-state.service.ts";
@@ -80,6 +81,31 @@ const initialState: PlayerState = {
 
 let inkSessionHistory: string[] = [];
 let inkHistorySeedCursor = 0;
+
+// Set when the listener clears the queue: autoplay then leaves it empty until
+// the track that was playing is nearly over, instead of refilling it at once.
+let autoplayHeldForVideoId: string | null = null;
+const AUTOPLAY_HOLD_RELEASE_SECONDS = 20;
+
+// Settles once the provider has finished (or skipped) restoring the saved
+// session, so launch logic can run after it instead of racing it.
+let resolvePlayerStateRestored: (
+  state: PersistedPlayerState | null,
+) => void = () => {};
+let playerStateRestored = new Promise<PersistedPlayerState | null>(resolve => {
+  resolvePlayerStateRestored = resolve;
+});
+
+/** The saved session the provider restored on mount, or null if none. */
+export function whenPlayerStateRestored(): Promise<PersistedPlayerState | null> {
+  return playerStateRestored;
+}
+
+export function resetPlayerStateRestoredForTests(): void {
+  playerStateRestored = new Promise<PersistedPlayerState | null>(resolve => {
+    resolvePlayerStateRestored = resolve;
+  });
+}
 
 // Get player service instance
 const playerService = getPlayerService();
@@ -367,6 +393,26 @@ export function playerReducer(
         isPlaying: false,
       };
 
+    case "CLEAR_UPCOMING": {
+      // Empty the queue around the playing track without interrupting it.
+      if (!state.currentTrack) {
+        return {
+          ...state,
+          queue: [],
+          queuePosition: 0,
+          explicitQueueLength: 0,
+          playbackOrder: null,
+        };
+      }
+      return {
+        ...state,
+        queue: [state.currentTrack],
+        queuePosition: 0,
+        explicitQueueLength: 1,
+        playbackOrder: null,
+      };
+    }
+
     case "SET_QUEUE_POSITION":
       if (action.position >= 0 && action.position < state.queue.length) {
         return {
@@ -488,19 +534,33 @@ export function playerReducer(
         startPlayback: action.startPlayback,
         shouldStartPlayback,
       });
+      // A saved track with no saved queue (the queue was cleared while it
+      // played) still belongs in the queue, or the list shows nothing while
+      // the deck shows a track.
+      const queue =
+        action.queue.length === 0 && action.currentTrack
+          ? [action.currentTrack]
+          : action.queue;
+      const queuePosition = Math.max(
+        0,
+        Math.min(action.queuePosition, queue.length - 1),
+      );
       return {
         ...state,
         currentTrack: action.currentTrack,
-        queue: action.queue,
-        queuePosition: action.queuePosition,
+        queue,
+        queuePosition,
         shuffle: action.shuffle,
         repeat: action.repeat,
         autoplay: action.autoplay ?? true,
-        explicitQueueLength: action.explicitQueueLength ?? action.queue.length,
+        explicitQueueLength: Math.min(
+          action.explicitQueueLength ?? queue.length,
+          queue.length,
+        ),
         playbackOrder: resolvePlaybackOrder(
           action.shuffle,
-          action.queue.length,
-          action.queuePosition,
+          queue.length,
+          queuePosition,
         ),
         isPlaying: shouldStartPlayback,
         abLoop: { a: null, b: null },
@@ -548,6 +608,7 @@ type PlayerContextValue = {
   speedDown: () => void;
   setABLoop: (a: number | null, b: number | null) => void;
   startRadio: (seed: RadioSeed) => void;
+  clearUpcoming: () => void;
   stopRadio: () => void;
 };
 
@@ -1516,6 +1577,20 @@ function PlayerManager() {
   }, [state.currentTrack?.videoId]);
 
   useEffect(() => {
+    if (autoplayHeldForVideoId !== null) {
+      const nearEnd =
+        state.duration > 0 &&
+        state.progress >= state.duration - AUTOPLAY_HOLD_RELEASE_SECONDS;
+      if (
+        autoplayHeldForVideoId === state.currentTrack?.videoId &&
+        !nearEnd &&
+        !waitingForAutoplayAtQueueEndRef.current
+      ) {
+        return;
+      }
+      autoplayHeldForVideoId = null;
+    }
+
     const autoplayState = {
       autoplay: state.autoplay,
       isPlaying: state.isPlaying,
@@ -1550,6 +1625,10 @@ function PlayerManager() {
     const wasAtEndOfQueue = state.queuePosition >= queueLengthBefore - 1;
     const progressBefore = state.progress;
     const durationBefore = state.duration;
+    // No duration and no end-of-queue wait means the current track is still
+    // loading. Suggestions that arrive first must not skip it.
+    const currentStillStarting =
+      durationBefore <= 0 && !waitingForAutoplayAtQueueEndRef.current;
 
     isFetchingAutoplayRef.current = true;
 
@@ -1566,10 +1645,15 @@ function PlayerManager() {
 
       let tracksToAdd: Track[] = [];
       for (const seed of seeds) {
-        const rawTracks =
+        let rawTracks =
           state.radioIsActive && state.radioSeed
             ? await getRadioService().fetchMoreTracks(state.radioSeed)
             : await musicService.getSuggestions(seed);
+        if (rawTracks.length === 0 && state.radioIsActive) {
+          // A radio restored from the last session has no anchors to refill
+          // from; carry on from what is playing instead of going silent.
+          rawTracks = await musicService.getSuggestions(seed);
+        }
         const merged = mergeSuggestionTracksForAutoplay(
           recentPlayedIds,
           queueIds,
@@ -1601,6 +1685,7 @@ function PlayerManager() {
         );
 
         if (
+          !currentStillStarting &&
           shouldResumeAfterPrefetch(
             wasAtEndOfQueue,
             progressBefore,
@@ -1690,6 +1775,7 @@ export function PlayerProvider({
               queueLength: persistedState.queue.length,
             },
           );
+          resolvePlayerStateRestored(null);
           return;
         }
 
@@ -1720,6 +1806,7 @@ export function PlayerProvider({
           radioSeed: persistedState.radioSeed ?? null,
         });
       }
+      resolvePlayerStateRestored(persistedState);
     });
   }, [dispatch, skipMediaRestore]);
 
@@ -1896,6 +1983,11 @@ export function PlayerProvider({
       removeFromQueue: (index: number) =>
         dispatch({ category: "REMOVE_FROM_QUEUE", index }),
       clearQueue: () => dispatch({ category: "CLEAR_QUEUE" }),
+      clearUpcoming: () => {
+        autoplayHeldForVideoId =
+          latestStateRef.current.currentTrack?.videoId ?? null;
+        dispatch({ category: "CLEAR_UPCOMING" });
+      },
       setQueuePosition: (position: number) =>
         dispatch({ category: "SET_QUEUE_POSITION", position }),
       setSpeed: (speed: number) => dispatch({ category: "SET_SPEED", speed }),

@@ -94,6 +94,11 @@ export interface ClearQueueAction {
   readonly category: "CLEAR_QUEUE";
 }
 
+/** Empties the queue but keeps the playing track playing. */
+export interface ClearUpcomingAction {
+  readonly category: "CLEAR_UPCOMING";
+}
+
 export interface SetQueuePositionAction {
   readonly category: "SET_QUEUE_POSITION";
   position: number;

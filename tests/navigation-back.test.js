@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import {
   initialState,
   navigationReducer,
+  ROOT_VIEW,
 } from "../source/stores/navigation.store.tsx";
 import { VIEW } from "../source/utils/constants.ts";
 
@@ -26,7 +27,7 @@ test("NAVIGATE to a new view pushes history", () => {
     view: VIEW.SEARCH,
   });
   expect(next.currentView).toBe(VIEW.SEARCH);
-  expect(next.history).toEqual([VIEW.HOME]);
+  expect(next.history).toEqual([ROOT_VIEW]);
 });
 
 test("GO_BACK pops history", () => {
@@ -41,13 +42,18 @@ test("GO_BACK pops history", () => {
   expect(next.history).toEqual([]);
 });
 
-test("GO_BACK with empty history falls back to home", () => {
-  const state = { ...initialState, currentView: VIEW.SEARCH, history: [] };
-  const next = navigationReducer(state, { category: "GO_BACK" });
-  expect(next.currentView).toBe(VIEW.HOME);
+test("the app opens on the queue, which is also the root screen", () => {
+  expect(initialState.currentView).toBe(VIEW.PLAYER);
+  expect(ROOT_VIEW).toBe(VIEW.PLAYER);
 });
 
-test("GO_BACK with empty history on home is a no-op", () => {
+test("GO_BACK with empty history falls back to the root screen", () => {
+  const state = { ...initialState, currentView: VIEW.SEARCH, history: [] };
+  const next = navigationReducer(state, { category: "GO_BACK" });
+  expect(next.currentView).toBe(ROOT_VIEW);
+});
+
+test("GO_BACK with empty history on the root screen is a no-op", () => {
   const next = navigationReducer(initialState, { category: "GO_BACK" });
   expect(next).toEqual(initialState);
 });

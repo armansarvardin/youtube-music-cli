@@ -85,15 +85,29 @@ const SETTINGS_ITEMS = [
   "Cache Max Entries",
   "Smart Playlists Refresh On Launch",
   "Spectrum Visualizer",
+  "Play On Launch",
 ] as const;
 
 const DOWNLOAD_FOLDER_INDEX = SETTINGS_ITEMS.indexOf("Download Folder");
+
+let lastSelectedIndex = 0;
+
+export function resetSettingsSelectionForTests(): void {
+  lastSelectedIndex = 0;
+}
 
 export default function Settings() {
   const { theme, themeName, setTheme } = useTheme();
   const { dispatch } = useNavigation();
   const config = getConfigService();
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  // Reopen where the listener left off: several rows lead to another screen
+  // and coming back should not send the cursor to the top.
+  const [selectedIndex, setSelectedIndex] = useState(() =>
+    Math.min(lastSelectedIndex, SETTINGS_ITEMS.length - 1),
+  );
+  useEffect(() => {
+    lastSelectedIndex = selectedIndex;
+  }, [selectedIndex]);
   const listViewportRef = useRef<DOMElement>(null);
   const { height: measuredListLines } = useBoxMetrics(listViewportRef);
   const [quality, setQuality] = useState(config.get("streamQuality") || "high");
@@ -140,6 +154,9 @@ export default function Settings() {
     useState(config.get("smartPlaylistsRefreshOnLaunch") ?? false);
   const [visualizer, setVisualizer] = useState(
     config.get("visualizer") ?? true,
+  );
+  const [playOnLaunch, setPlayOnLaunch] = useState(
+    config.get("playOnLaunch") ?? true,
   );
   const [cookiesFromBrowser, setCookiesFromBrowser] = useState<
     CookiesFromBrowser | undefined
@@ -319,6 +336,12 @@ export default function Settings() {
     const next = !visualizer;
     setVisualizer(next);
     config.set("visualizer", next);
+  };
+
+  const togglePlayOnLaunch = () => {
+    const next = !playOnLaunch;
+    setPlayOnLaunch(next);
+    config.set("playOnLaunch", next);
   };
 
   const cycleCookiesFromBrowser = () => {
@@ -511,6 +534,8 @@ export default function Settings() {
       toggleSmartPlaylistsRefreshOnLaunch();
     } else if (selectedIndex === 34) {
       toggleVisualizer();
+    } else if (selectedIndex === 35) {
+      togglePlayOnLaunch();
     }
   };
 
@@ -1166,6 +1191,18 @@ export default function Settings() {
         >
           {selectedIndex === 34 ? "> " : "  "}
           Spectrum Visualizer: {visualizer ? "ON" : "OFF"}
+        </Text>
+      </Box>
+
+      {/* Play On Launch */}
+      <Box>
+        <Text
+          color={selectedIndex === 35 ? theme.colors.accent : theme.colors.text}
+          bold={selectedIndex === 35}
+          wrap="truncate-end"
+        >
+          {selectedIndex === 35 ? "> " : "  "}
+          Play On Launch: {playOnLaunch ? "ON" : "OFF"}
         </Text>
       </Box>
     </Box>

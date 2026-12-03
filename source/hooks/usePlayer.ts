@@ -2,6 +2,11 @@
 import { useCallback, useEffect, useRef } from "react";
 
 import { getConfigService } from "../services/config/config.service.ts";
+import {
+  loadMyMusic,
+  type MyMusicSource,
+} from "../services/my-music/my-music.service.ts";
+import { DISCOVERY_RADIO_SEED } from "../services/radio/discovery-queue.service.ts";
 import { getRadioService } from "../services/radio/radio.service.ts";
 import { usePlayer as usePlayerStore } from "../stores/player.store.tsx";
 import type { RadioStation } from "../types/radio-station.types.ts";
@@ -24,18 +29,19 @@ export function usePlayer() {
         dispatch({ category: "PLAY", track });
       } else {
         const queue = queueRef.current;
-        const isInQueue = queue.some(t => t.videoId === track.videoId);
+        const found = queue.findIndex(t => t.videoId === track.videoId);
 
-        if (!isInQueue) {
+        if (found < 0) {
           dispatch({ category: "ADD_TO_QUEUE", track });
         }
 
-        const position = queue.findIndex(t => t.videoId === track.videoId);
-        if (position >= 0) {
-          dispatch({ category: "SET_QUEUE_POSITION", position });
-        } else {
-          dispatch({ category: "PLAY", track });
-        }
+        // PLAY starts playback even when the player was paused; the position
+        // follows so the queue marks the track that is actually playing.
+        dispatch({ category: "PLAY", track });
+        dispatch({
+          category: "SET_QUEUE_POSITION",
+          position: found >= 0 ? found : queue.length,
+        });
       }
 
       const config = getConfigService();
@@ -74,6 +80,24 @@ export function usePlayer() {
     dispatch({ category: "STOP_RADIO" });
   }, [dispatch]);
 
+  /**
+   * Fill the queue with the listener's own music and start playing. Without
+   * favorites or history yet, start the discovery radio instead. Resolves to
+   * where the music came from, or null when nothing could be found.
+   */
+  const playMyMusic = useCallback(async (): Promise<MyMusicSource | null> => {
+    const tracks = await loadMyMusic();
+    const firstTrack = tracks[0];
+    if (!firstTrack) {
+      return (await startRadio(DISCOVERY_RADIO_SEED)) ? "discovery" : null;
+    }
+
+    dispatch({ category: "STOP_RADIO" });
+    dispatch({ category: "SET_QUEUE", queue: tracks });
+    dispatch({ category: "PLAY", track: firstTrack });
+    return "library";
+  }, [dispatch, startRadio]);
+
   const playStream = useCallback(
     (station: RadioStation) => {
       dispatch({ category: "PLAY_STREAM", station });
@@ -95,6 +119,7 @@ export function usePlayer() {
     play,
     startRadio,
     stopRadio,
+    playMyMusic,
     playStream,
     setQueue,
   };

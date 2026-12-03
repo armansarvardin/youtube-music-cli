@@ -1,6 +1,7 @@
 // Playback keys that work on every screen. Rendered before the current view
 // so a view that binds the same key takes precedence (dispatch is LIFO).
 import { useKeyBinding } from "../../hooks/useKeyboard.ts";
+import { useMyMusic } from "../../hooks/useMyMusic.ts";
 import { useNavigation } from "../../hooks/useNavigation.ts";
 import { usePlayer } from "../../hooks/usePlayer.ts";
 import { getConfigService } from "../../services/config/config.service.ts";
@@ -43,6 +44,7 @@ export default function GlobalKeys() {
     stopRadio,
   } = usePlayer();
   const { toggleFavorite } = useFavorites();
+  const { start: startMyMusic } = useMyMusic();
   const config = getConfigService();
   // The radio view uses r, f and Shift+X for its own actions.
   const radioView = navState.currentView === VIEW.RADIO;
@@ -58,8 +60,11 @@ export default function GlobalKeys() {
   useKeyBinding(resolveKeybinding("PLAY_PAUSE"), () => {
     if (player.isPlaying) {
       pause();
-    } else {
+    } else if (player.currentTrack || player.currentStation) {
       resume();
+    } else {
+      // Nothing loaded: Space means "play something of mine".
+      void startMyMusic();
     }
   });
   useKeyBinding(resolveKeybinding("NEXT"), next);

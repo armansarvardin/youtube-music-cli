@@ -72,6 +72,7 @@ class ConfigService {
       preferLocalPlayback: true,
       showNetworkStatus: true,
       visualizer: true,
+      playOnLaunch: true,
       smartPlaylistsRefreshOnLaunch: false,
       subtitlesEnabled: false,
       webServer: {

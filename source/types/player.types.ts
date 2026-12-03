@@ -1,6 +1,7 @@
 import type {
   AddToQueueAction,
   ClearQueueAction,
+  ClearUpcomingAction,
   NextAction,
   PauseAction,
   PlayAction,
@@ -92,6 +93,7 @@ export type PlayerAction =
   | PlayNextAction
   | RemoveFromQueueAction
   | ClearQueueAction
+  | ClearUpcomingAction
   | SetQueuePositionAction
   | UpdateProgressAction
   | SetDurationAction

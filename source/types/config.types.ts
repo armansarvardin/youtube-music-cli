@@ -76,6 +76,11 @@ export interface Config {
   showNetworkStatus?: boolean;
   /** Show the live spectrum in the player deck (records the audio output). */
   visualizer?: boolean;
+  /**
+   * Start playing when the app opens: the last session if there is one,
+   * otherwise a mix of the listener's own tracks (default true).
+   */
+  playOnLaunch?: boolean;
   /** Refresh smart playlists from history on app launch (default false). */
   smartPlaylistsRefreshOnLaunch?: boolean;
   subtitlesEnabled?: boolean;

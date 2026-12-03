@@ -3,6 +3,7 @@ import { useInput } from "ink";
 import { useEffect, useRef } from "react";
 
 import { logger } from "../services/logger/logger.service.ts";
+import { toLatinKey } from "../utils/keyboard-layout.ts";
 import { useKeyboardBlockContext } from "./useKeyboardBlocker.tsx";
 
 type KeyHandler = () => void;
@@ -267,7 +268,11 @@ export function KeyboardManager() {
     );
   }, []);
 
-  useInput((input, key) => {
+  useInput((rawInput, key) => {
+    // Shortcuts keep working on a non-Latin keyboard layout. Text fields read
+    // their input separately, so typing in them is not affected.
+    const input = toLatinKey(rawInput);
+
     // 1. Filter out mouse sequences and other non-keyboard input.
     // Special keys recognized by Ink (Arrows, Return, etc.) are allowed even if they start with \x1b.
     const isKnownSpecialKey =

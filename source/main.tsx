@@ -7,10 +7,13 @@ import MainLayout from "./components/layouts/MainLayout.tsx";
 import { ThemeProvider } from "./contexts/theme.context.tsx";
 import { KeyboardManager, useKeyBinding } from "./hooks/useKeyboard.ts";
 import { KeyboardBlockProvider } from "./hooks/useKeyboardBlocker.tsx";
+import { useMyMusic } from "./hooks/useMyMusic.ts";
 import { useNavigation } from "./hooks/useNavigation.ts";
 import { usePlayer } from "./hooks/usePlayer.ts";
 import { useYouTubeMusic } from "./hooks/useYouTubeMusic.ts";
 import { getConfigService } from "./services/config/config.service.ts";
+import { logger } from "./services/logger/logger.service.ts";
+import { isAnotherInstancePlaying } from "./services/my-music/my-music.service.ts";
 import { getNotificationService } from "./services/notification/notification.service.ts";
 import { loadPlayerState } from "./services/player-state/player-state.service.ts";
 import { ChatProvider } from "./stores/chat.store.tsx";
@@ -18,7 +21,10 @@ import { FavoritesProvider } from "./stores/favorites.store.tsx";
 import { HistoryProvider } from "./stores/history.store.tsx";
 // Main application orchestrator
 import { NavigationProvider } from "./stores/navigation.store.tsx";
-import { PlayerProvider } from "./stores/player.store.tsx";
+import {
+  PlayerProvider,
+  whenPlayerStateRestored,
+} from "./stores/player.store.tsx";
 import { PluginsProvider } from "./stores/plugins.store.tsx";
 import { StatsProvider } from "./stores/stats.store.tsx";
 import type { Flags } from "./types/cli.types.ts";
@@ -39,6 +45,8 @@ function Initializer({
   const { getTrack, getPlaylist } = useYouTubeMusic();
   const didResumeRef = useRef(false);
   const didLaunchRef = useRef(false);
+  const didAutoStartRef = useRef(false);
+  const { start: startMyMusic } = useMyMusic();
 
   useKeyBinding(resolveKeybinding("FAVORITES_VIEW"), () => {
     dispatch({ category: "NAVIGATE", view: VIEW.FAVORITES });
@@ -152,6 +160,63 @@ function Initializer({
       });
     }
   }, [isBooted, flags, dispatch, play, getTrack, getPlaylist, startRadio]);
+
+  // Play on launch: carry on with the last session, or start a mix of the
+  // listener's own music when there is none, so the app never opens silent.
+  useEffect(() => {
+    if (!isBooted || didAutoStartRef.current) {
+      return;
+    }
+    didAutoStartRef.current = true;
+
+    const config = getConfigService();
+    if (
+      process.env["NODE_ENV"] === "test" ||
+      config.get("playOnLaunch") === false ||
+      hasCliPlaybackLaunchIntent(flags) ||
+      flags?.continue ||
+      flags?.showSuggestions ||
+      flags?.searchQuery ||
+      // A detached session is still playing in the background.
+      config.getBackgroundPlaybackState().enabled
+    ) {
+      return;
+    }
+
+    void (async () => {
+      const persistedState = await whenPlayerStateRestored();
+      if (await isAnotherInstancePlaying()) {
+        logger.info(
+          "Initializer",
+          "Another instance is playing; staying quiet",
+        );
+        return;
+      }
+
+      if (persistedState?.currentTrack || persistedState?.currentStation) {
+        playerDispatch({
+          category: "RESTORE_STATE",
+          currentTrack: persistedState.currentTrack,
+          queue: persistedState.queue,
+          queuePosition: persistedState.queuePosition,
+          progress: persistedState.progress,
+          volume: persistedState.volume,
+          shuffle: persistedState.shuffle,
+          repeat: persistedState.repeat,
+          autoplay: persistedState.autoplay ?? true,
+          explicitQueueLength: persistedState.explicitQueueLength,
+          startPlayback: true,
+          playbackMode: persistedState.playbackMode ?? "youtube",
+          currentStation: persistedState.currentStation ?? null,
+          radioIsActive: persistedState.radioIsActive ?? false,
+          radioSeed: persistedState.radioSeed ?? null,
+        });
+        return;
+      }
+
+      await startMyMusic();
+    })();
+  }, [isBooted, flags, playerDispatch, startMyMusic]);
 
   useEffect(() => {
     if (!flags?.continue || didResumeRef.current) {

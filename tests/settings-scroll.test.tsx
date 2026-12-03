@@ -6,7 +6,9 @@ import { Box } from "ink";
 import { render } from "ink-testing-library";
 import type { ReactNode } from "react";
 
-import Settings from "../source/components/settings/Settings.tsx";
+import Settings, {
+  resetSettingsSelectionForTests,
+} from "../source/components/settings/Settings.tsx";
 import { ThemeProvider } from "../source/contexts/theme.context.tsx";
 import {
   KeyboardManager,
@@ -19,8 +21,8 @@ import { PlayerProvider } from "../source/stores/player.store.tsx";
 
 const VIEW_HEIGHT = 24;
 const FIRST_SETTING = "Account →";
-const LAST_SETTING = "Spectrum Visualizer";
-const TOTAL = 35;
+const LAST_SETTING = "Play On Launch";
+const TOTAL = 36;
 const KEY_DOWN = "\u001B[B";
 const KEY_UP = "\u001B[A";
 const KEY_END = "\u001B[F";
@@ -76,6 +78,7 @@ describe("Settings scrolling", () => {
   afterEach(() => {
     fetchModels.mockRestore();
     resetKeyboardRegistryForTests();
+    resetSettingsSelectionForTests();
   });
 
   test("clips the list to the available height", async () => {

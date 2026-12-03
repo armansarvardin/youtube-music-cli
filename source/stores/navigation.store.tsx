@@ -21,8 +21,11 @@ const defaultSearchFilters: SearchFilters = {
   duration: "all",
 };
 
+/** The screen the app opens on and backs out to: the play queue. */
+export const ROOT_VIEW = VIEW.PLAYER;
+
 export const initialState: NavigationState = {
-  currentView: VIEW.HOME,
+  currentView: ROOT_VIEW,
   previousView: null,
   searchQuery: "",
   searchCategory: "all",
@@ -59,15 +62,15 @@ export function navigationReducer(
 
     case "GO_BACK":
       if (state.history.length === 0) {
-        // Nowhere to go back to: fall back to home (unless already
-        // there) so Escape always produces a visible result instead
-        // of silently doing nothing.
-        if (state.currentView === VIEW.HOME) {
+        // Nowhere to go back to: fall back to the root screen (unless
+        // already there) so Escape always produces a visible result
+        // instead of silently doing nothing.
+        if (state.currentView === ROOT_VIEW) {
           return state;
         }
         return {
           ...state,
-          currentView: VIEW.HOME,
+          currentView: ROOT_VIEW,
           previousView: state.currentView,
           history: [],
         };

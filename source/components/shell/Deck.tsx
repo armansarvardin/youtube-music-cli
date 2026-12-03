@@ -73,10 +73,11 @@ export default function Deck({ width, visualizerRows, viewTitle }: Props) {
     detail = track.album?.name ?? "";
   }
 
-  const duration = player.duration || 0;
+  const hasMedia = Boolean(station ?? track);
+  // With nothing loaded the store still holds the last track's times.
+  const duration = hasMedia ? player.duration || 0 : 0;
   const progress = Math.max(0, Math.min(player.progress, duration));
   const fraction = duration > 0 ? progress / duration : 0;
-  const hasMedia = Boolean(station ?? track);
 
   // The stream URL is resolved before mpv reports a duration; until then a
   // "playing" track is really still loading.
