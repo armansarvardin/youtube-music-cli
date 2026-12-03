@@ -28,16 +28,23 @@ The original draws into your scrollback, and several of its screens are taller t
 - **Full screen.** It runs on the terminal's alternate screen, like vim or htop, and your shell comes back untouched when you quit. The mouse wheel moves the selection instead of scrolling the interface out of view.
 - **A player deck that never leaves.** The track, time, status, spectrum and seek bar sit above every screen, so you always see what is playing.
 - **A live spectrum.** A real FFT of the audio, not an animation. [How it works](#the-spectrum) and how to turn it off are below.
-- **Lists that fit and follow.** Each redesigned list sizes itself to the room it has and scrolls to keep the selection on screen. `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` all work.
+- **It just plays.** Open it and music starts: the last session carries on, and when there is none it shuffles a mix of your favorites and listening history. An empty queue is one `Enter` (or `Space`) away from the same mix. Turn it off with **Settings → Play On Launch**.
+- **Lists that fit and follow.** Every list sizes itself to the room it has and scrolls to keep the selection on screen. `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` all work.
 - **Playback keys on every screen.** Pause, skip, volume, shuffle and repeat no longer depend on which screen you are on, and `←` `→` now seek.
 - **One line of hints.** The bottom line shows the current screen's keys first, then the global ones. `?` opens a scrollable list of every key.
+- **Shortcuts with the Russian layout active.** There the `c` key sends `с`; shortcuts now follow the key, not the letter, so you do not have to switch layouts to use the player.
 - **It adapts to the window.** The spectrum shrinks and then hides on short terminals, and the status panel appears once there is room for it. Checked from 70×16 up to 160×50.
 
 A few fixes came along with the redesign:
 
 - `Ctrl+C` now ends the process instead of leaving it running in the background.
 - A slow stream lookup is no longer reported as "Playback stopped unexpectedly".
-- `Enter` on a queued track plays it even when playback was paused.
+- `Enter` on a track plays it even when playback was paused, on every screen.
+- With autoplay on, a track that is slow to load is no longer skipped when the suggestions arrive first.
+- A radio carried over from the last session keeps finding tracks instead of going silent after one.
+- Clearing the queue takes a second press and no longer stops the music: the playing track stays.
+- Deleting a playlist works again (`Del`, twice); its old key was the same keypress as download.
+- Rebinding a key that is already in use can be confirmed.
 
 ## Screens
 
@@ -135,7 +142,7 @@ Press `?` in the app for the full list. Every binding can be changed in **Settin
 | `Home` / `End`     | First / last row                               |
 | `Enter`            | Open or play the selected row                  |
 | `Esc`              | Back                                           |
-| `q`                | Back, or quit from the first screen            |
+| `q`                | Back, or quit from the queue                   |
 | `Ctrl+C`           | Quit                                           |
 
 **Screens**
@@ -148,17 +155,17 @@ Press `?` in the app for the full list. Every binding can be changed in **Settin
 | `4` | Favorites | `l`       | Lyrics   |
 | `5` | Playlists | `Shift+H` | History  |
 
-In the queue, `Enter` plays the selected track, `d` removes it and `c` clears the queue.
+In the queue, `Enter` plays the selected track, `d` removes it and `c` twice clears everything but the playing track. The app opens on the queue.
 
 Two defaults differ from upstream: `←` `→` used to be previous / next (that is now only `b` / `n`), and `q` used to quit only from the player screen.
 
 ## Status
 
-Redesigned so far: the shell (deck, status panel, hint bar), Queue, Browse, Keys and Settings, plus the header and input of Search.
-
-Still in their original look, shown inside the new frame: Favorites, Playlists, History, Radio, Live Streams, Lyrics, Stats, Plugins, Explore, Genres, Trending, New Releases, Suggestions, Offline, Account Library, Mood Radio, the AI screens, Import / Export, the key-binding editor, and the result rows in Search. They work and stay within the window; they just have not been restyled yet.
+Every screen now has the new look: the shell (deck, status panel, hint bar), Queue, Browse, Search, Favorites, Playlists, Smart Playlists, History, Library, Trending, New Releases, Explore, Genres, Suggestions, Radio, Live Streams, Mood Radio, Lyrics, Stats, Offline, Plugins, Import / Export, the AI screens, Account, Settings, the key-binding editor and Keys.
 
 The mini player (`v`) and the Windows immersive mode (`--win32`) are unchanged.
+
+Checked on Linux in tmux at 80×24 and 120×40. The screens that need a signed-in account, an AI provider key, a plugin download or a real import were checked with stand-in data rather than the real services.
 
 ---
 
