@@ -1,4 +1,4 @@
-// One ranked line with a bar: "  1. Tycho - Dive            ██████░░░░ 5 plays"
+// One ranked line with a bar: "  1. Tycho - Dive            ━━━━━━──── 5 plays"
 import { Box, Text } from "ink";
 
 import { useTheme } from "../../hooks/useTheme.ts";
@@ -58,9 +58,11 @@ export default function BarRow({
         </Text>
       </Box>
       <Box flexShrink={0}>
-        <Text color={theme.colors.primary}> {"█".repeat(filled)}</Text>
+        {/* Thin lines, like the seek bar: full-height blocks on
+            neighbouring rows merge into one shape. */}
+        <Text color={theme.colors.primary}> {"━".repeat(filled)}</Text>
         <Text color={theme.colors.dim}>
-          {"░".repeat(barWidth - filled)} {trailing}
+          {"─".repeat(barWidth - filled)} {trailing}
         </Text>
       </Box>
     </Box>
