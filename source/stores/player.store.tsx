@@ -588,6 +588,9 @@ function PlayerManager() {
   const lastAutoNextRef = useRef(0);
   const currentVideoIdForEventsRef = useRef<string | undefined>(undefined);
   const isPlayingRef = useRef(state.isPlaying);
+  // True while yt-dlp is resolving a stream URL, before mpv has anything to
+  // play. The stall watchdog must not read that wait as a dead player.
+  const isResolvingStreamRef = useRef(false);
   const lastProgressAtRef = useRef(0);
   const ipcReconnectAttemptRef = useRef(0);
   const loadingStartedAtRef = useRef(0);
@@ -867,6 +870,13 @@ function PlayerManager() {
         return;
       }
 
+      if (isResolvingStreamRef.current) {
+        // Still fetching the stream URL (this can take 10s on a slow
+        // network); nothing has stalled yet.
+        lastProgressAtRef.current = Date.now();
+        return;
+      }
+
       if (Date.now() - lastProgressAtRef.current < PLAYBACK_STALL_MS) {
         return;
       }
@@ -986,6 +996,7 @@ function PlayerManager() {
         // mpv's ytdl_hook asks yt-dlp for metadata only, which leaves the
         // YouTube `n` challenge unsolved and makes googlevideo reply 403.
         // Resolve a signed direct URL here instead.
+        isResolvingStreamRef.current = true;
         try {
           trackUrl = await getYtDlpStreamUrl(track.videoId);
         } catch (error) {
@@ -997,6 +1008,10 @@ function PlayerManager() {
               error: error instanceof Error ? error.message : String(error),
             },
           );
+        } finally {
+          isResolvingStreamRef.current = false;
+          // Give mpv the full stall window to start once it has the URL.
+          lastProgressAtRef.current = Date.now();
         }
       }
       // Streaming URL resolution takes seconds; the queue may have moved on

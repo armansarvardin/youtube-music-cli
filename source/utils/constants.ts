@@ -131,8 +131,8 @@ export const KEYBINDINGS = {
 
   // Player
   PLAY_PAUSE: [" "],
-  NEXT: ["n", "right"],
-  PREVIOUS: ["b", "left"],
+  NEXT: ["n"],
+  PREVIOUS: ["b"],
   VOLUME_UP: ["=", "+"], // '=' (no shift) or '+' (shift+=) both trigger volume up
   VOLUME_DOWN: ["-"], // '-' triggers volume down
   VOLUME_FINE_UP: ["ctrl+="], // Fine-grained +1 step (Ctrl+= to avoid conflict with '+')
@@ -143,8 +143,10 @@ export const KEYBINDINGS = {
   GAPLESS_TOGGLE: ["shift+g"],
   CROSSFADE_CYCLE: ["shift+c"],
   EQUALIZER_CYCLE: ["shift+e"],
-  SEEK_FORWARD: ["shift+right"],
-  SEEK_BACKWARD: ["shift+left"],
+  SEEK_FORWARD: ["right"], // +5s
+  SEEK_BACKWARD: ["left"], // -5s
+  SEEK_FORWARD_LARGE: ["shift+right"], // +30s
+  SEEK_BACKWARD_LARGE: ["shift+left"], // -30s
   SPEED_UP: [">"],
   SPEED_DOWN: ["<"],
   AB_LOOP_A: ["{"],

@@ -1,7 +1,7 @@
-import { Box, Text } from "ink";
+import { Box, type DOMElement, Text, useBoxMetrics } from "ink";
 import TextInput from "ink-text-input";
 // Settings component
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   formatThemeLabel,
@@ -32,6 +32,8 @@ import { VIEW } from "../../utils/constants.ts";
 import { ensureDownloadDirectory } from "../../utils/download-path.ts";
 import { formatTime } from "../../utils/format.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
+import { getScrollWindowStart } from "../../utils/scroll-window.ts";
+import SectionHeader from "../shell/SectionHeader.tsx";
 
 const QUALITIES: Array<"low" | "medium" | "high"> = ["low", "medium", "high"];
 const DOWNLOAD_FORMATS: DownloadFormat[] = ["mp3", "m4a"];
@@ -82,13 +84,18 @@ const SETTINGS_ITEMS = [
   "Cache TTL",
   "Cache Max Entries",
   "Smart Playlists Refresh On Launch",
+  "Spectrum Visualizer",
 ] as const;
+
+const DOWNLOAD_FOLDER_INDEX = SETTINGS_ITEMS.indexOf("Download Folder");
 
 export default function Settings() {
   const { theme, themeName, setTheme } = useTheme();
   const { dispatch } = useNavigation();
   const config = getConfigService();
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const listViewportRef = useRef<DOMElement>(null);
+  const { height: measuredListLines } = useBoxMetrics(listViewportRef);
   const [quality, setQuality] = useState(config.get("streamQuality") || "high");
   const [audioNormalization, setAudioNormalization] = useState(
     config.get("audioNormalization") ?? false,
@@ -131,6 +138,9 @@ export default function Settings() {
   );
   const [smartPlaylistsRefreshOnLaunch, setSmartPlaylistsRefreshOnLaunch] =
     useState(config.get("smartPlaylistsRefreshOnLaunch") ?? false);
+  const [visualizer, setVisualizer] = useState(
+    config.get("visualizer") ?? true,
+  );
   const [cookiesFromBrowser, setCookiesFromBrowser] = useState<
     CookiesFromBrowser | undefined
   >(config.get("cookiesFromBrowser"));
@@ -183,7 +193,9 @@ export default function Settings() {
     presets,
   } = useSleepTimer();
 
-  const navigateUp = () => {
+  // Move the selection, clamped to the list. Ignored while a text field is
+  // being edited.
+  const moveSelection = (delta: number) => {
     if (
       isEditingApiKey ||
       isEditingDownloadDirectory ||
@@ -192,19 +204,9 @@ export default function Settings() {
     ) {
       return;
     }
-    setSelectedIndex(prev => Math.max(0, prev - 1));
-  };
-
-  const navigateDown = (): void => {
-    if (
-      isEditingApiKey ||
-      isEditingDownloadDirectory ||
-      isEditingBaseUrl ||
-      isEditingCookiesFile
-    ) {
-      return;
-    }
-    setSelectedIndex(prev => Math.min(SETTINGS_ITEMS.length - 1, prev + 1));
+    setSelectedIndex(prev =>
+      Math.max(0, Math.min(SETTINGS_ITEMS.length - 1, prev + delta)),
+    );
   };
 
   const cycleTheme = () => {
@@ -311,6 +313,12 @@ export default function Settings() {
     const next = !smartPlaylistsRefreshOnLaunch;
     setSmartPlaylistsRefreshOnLaunch(next);
     config.set("smartPlaylistsRefreshOnLaunch", next);
+  };
+
+  const toggleVisualizer = () => {
+    const next = !visualizer;
+    setVisualizer(next);
+    config.set("visualizer", next);
   };
 
   const cycleCookiesFromBrowser = () => {
@@ -501,11 +509,18 @@ export default function Settings() {
       cycleCacheEntries();
     } else if (selectedIndex === 33) {
       toggleSmartPlaylistsRefreshOnLaunch();
+    } else if (selectedIndex === 34) {
+      toggleVisualizer();
     }
   };
 
-  useKeyBinding(resolveKeybinding("UP"), navigateUp);
-  useKeyBinding(resolveKeybinding("DOWN"), navigateDown);
+  const pageRows = Math.max(1, measuredListLines);
+  useKeyBinding(resolveKeybinding("UP"), () => moveSelection(-1));
+  useKeyBinding(resolveKeybinding("DOWN"), () => moveSelection(1));
+  useKeyBinding(["pageup"], () => moveSelection(-pageRows));
+  useKeyBinding(["pagedown"], () => moveSelection(pageRows));
+  useKeyBinding(["home"], () => moveSelection(-SETTINGS_ITEMS.length));
+  useKeyBinding(["end"], () => moveSelection(SETTINGS_ITEMS.length));
   useKeyBinding(resolveKeybinding("SELECT"), handleSelect);
 
   // Block global shortcuts while editing a text field so typing doesn't
@@ -541,233 +556,206 @@ export default function Settings() {
       ? `Sleep Timer: ${formatTime(remainingSeconds)} remaining (Enter to cancel)`
       : "Sleep Timer: Off (Enter to set)";
 
-  return (
-    <Box
-      flexDirection="column"
-      gap={1}
-    >
-      <Box
-        borderStyle="double"
-        borderColor={theme.colors.secondary}
-        paddingX={1}
-        marginBottom={1}
-      >
-        <Text
-          bold
-          color={theme.colors.primary}
-        >
-          Settings
-        </Text>
-      </Box>
+  // The list is taller than most terminals, so it renders inside a viewport
+  // that fills the space under the heading and scrolls to keep the selected
+  // setting in view. Every setting is one line; the download-folder feedback
+  // line counts as one extra row below "Download Folder" while it is shown.
+  const feedbackRows = downloadFolderFeedback ? 1 : 0;
+  const selectedRow =
+    selectedIndex + (selectedIndex > DOWNLOAD_FOLDER_INDEX ? feedbackRows : 0);
+  const scrollOffset = getScrollWindowStart(
+    selectedRow,
+    SETTINGS_ITEMS.length + feedbackRows,
+    Math.max(1, measuredListLines),
+  );
 
+  // Absolutely positioned so the full list can't stretch the viewport: the
+  // viewport takes whatever height is left over and clips the rest.
+  const settingsRows = (
+    <Box
+      position="absolute"
+      width="100%"
+      flexDirection="column"
+    >
       {/* Account */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 0 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 0 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 0 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 0}
+          wrap="truncate-end"
         >
+          {selectedIndex === 0 ? "> " : "  "}
           Account →
         </Text>
       </Box>
 
       {/* Theme */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 1 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 1 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 1 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 1}
+          wrap="truncate-end"
         >
+          {selectedIndex === 1 ? "> " : "  "}
           Theme: {formatThemeLabel(themeName)} (Enter to cycle)
         </Text>
       </Box>
 
       {/* Stream Quality */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 2 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 2 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 2 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 2}
+          wrap="truncate-end"
         >
+          {selectedIndex === 2 ? "> " : "  "}
           Stream Quality: {quality.toUpperCase()}
         </Text>
       </Box>
 
       {/* Audio Normalization */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 3 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 3 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 3 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 3}
+          wrap="truncate-end"
         >
+          {selectedIndex === 3 ? "> " : "  "}
           Audio Normalization: {audioNormalization ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* Gapless Playback */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 4 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 4 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 4 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 4}
+          wrap="truncate-end"
         >
+          {selectedIndex === 4 ? "> " : "  "}
           Gapless Playback: {gaplessPlayback ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* Crossfade Duration */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 5 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 5 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 5 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 5}
+          wrap="truncate-end"
         >
+          {selectedIndex === 5 ? "> " : "  "}
           Crossfade: {crossfadeDuration === 0 ? "Off" : `${crossfadeDuration}s`}
         </Text>
       </Box>
 
       {/* Volume Fade Duration */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 6 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 6 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 6 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 6}
+          wrap="truncate-end"
         >
+          {selectedIndex === 6 ? "> " : "  "}
           Volume Fade:{" "}
           {volumeFadeDuration === 0 ? "Off" : `${volumeFadeDuration}s`}
         </Text>
       </Box>
 
       {/* Equalizer Preset */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 7 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 7 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 7 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 7}
+          wrap="truncate-end"
         >
+          {selectedIndex === 7 ? "> " : "  "}
           Equalizer: {formatEqualizerLabel(equalizerPreset)}
         </Text>
       </Box>
 
       {/* Subtitles */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 8 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 8 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 8 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 8}
+          wrap="truncate-end"
         >
+          {selectedIndex === 8 ? "> " : "  "}
           Subtitles: {subtitlesEnabled ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* Notifications */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 9 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 9 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 9 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 9}
+          wrap="truncate-end"
         >
+          {selectedIndex === 9 ? "> " : "  "}
           Desktop Notifications: {notifications ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* Discord Rich Presence */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 10 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 10 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 10 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 10}
+          wrap="truncate-end"
         >
+          {selectedIndex === 10 ? "> " : "  "}
           Discord Rich Presence: {discordRpc ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* LLM Enabled */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 11 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 11 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 11 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 11}
+          wrap="truncate-end"
         >
+          {selectedIndex === 11 ? "> " : "  "}
           AI Assistant: {llmEnabled ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* LLM API Key */}
-      <Box paddingX={1}>
+      <Box>
         {isEditingApiKey && selectedIndex === 12 ? (
-          <TextInput
-            value={llmApiKey}
-            onChange={setLLMApiKey}
-            onSubmit={value => {
-              const trimmed = value.trim();
-              setLLMApiKey(trimmed);
-              config.setLLMApiKey(trimmed);
-              getLLMService().reloadConfig();
-              setIsEditingApiKey(false);
-              void refreshModels();
-            }}
-            placeholder={`Enter your ${getProviderPreset(llmProvider).label} API key`}
-            focus
-          />
+          <Box>
+            <Text
+              bold
+              color={theme.colors.accent}
+            >
+              {"> "}
+            </Text>
+            <TextInput
+              value={llmApiKey}
+              onChange={setLLMApiKey}
+              onSubmit={value => {
+                const trimmed = value.trim();
+                setLLMApiKey(trimmed);
+                config.setLLMApiKey(trimmed);
+                getLLMService().reloadConfig();
+                setIsEditingApiKey(false);
+                void refreshModels();
+              }}
+              placeholder={`Enter your ${getProviderPreset(llmProvider).label} API key`}
+              focus
+            />
+          </Box>
         ) : (
           <Text
-            backgroundColor={
-              selectedIndex === 12 ? theme.colors.primary : undefined
-            }
             color={
-              selectedIndex === 12 ? theme.colors.background : theme.colors.text
+              selectedIndex === 12 ? theme.colors.accent : theme.colors.text
             }
             bold={selectedIndex === 12}
+            wrap="truncate-end"
           >
+            {selectedIndex === 12 ? "> " : "  "}
             API Key:{" "}
             {llmApiKey
               ? `${llmApiKey.slice(0, 4)}...${llmApiKey.slice(-4)}`
@@ -777,95 +765,90 @@ export default function Settings() {
       </Box>
 
       {/* AI Provider */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 13 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 13 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 13 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 13}
+          wrap="truncate-end"
         >
+          {selectedIndex === 13 ? "> " : "  "}
           AI Provider: {getProviderPreset(llmProvider).label}
         </Text>
       </Box>
 
       {/* LLM Model */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 14 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 14 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 14 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 14}
+          wrap="truncate-end"
         >
+          {selectedIndex === 14 ? "> " : "  "}
           Model: {llmModel}
           {modelsStatus ? ` (${modelsStatus})` : ""}
         </Text>
       </Box>
 
       {/* Refresh Models */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 15 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 15 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 15 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 15}
+          wrap="truncate-end"
         >
+          {selectedIndex === 15 ? "> " : "  "}
           Refresh Models ↻
         </Text>
       </Box>
 
       {/* LLM Temperature */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 16 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 16 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 16 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 16}
+          wrap="truncate-end"
         >
+          {selectedIndex === 16 ? "> " : "  "}
           Temperature: {llmTemperature.toFixed(1)}
         </Text>
       </Box>
 
       {/* LLM Base URL */}
-      <Box paddingX={1}>
+      <Box>
         {isEditingBaseUrl && selectedIndex === 17 ? (
-          <TextInput
-            value={llmBaseUrl}
-            onChange={setLLMBaseUrl}
-            onSubmit={value => {
-              const trimmed = value.trim();
-              setLLMBaseUrl(trimmed);
-              config.setLLMConfig({
-                ...config.getLLMConfig(),
-                baseUrl: trimmed,
-              });
-              getLLMService().reloadConfig();
-              setIsEditingBaseUrl(false);
-            }}
-            placeholder={`Base URL (default ${getProviderPreset(llmProvider).baseUrl})`}
-            focus
-          />
+          <Box>
+            <Text
+              bold
+              color={theme.colors.accent}
+            >
+              {"> "}
+            </Text>
+            <TextInput
+              value={llmBaseUrl}
+              onChange={setLLMBaseUrl}
+              onSubmit={value => {
+                const trimmed = value.trim();
+                setLLMBaseUrl(trimmed);
+                config.setLLMConfig({
+                  ...config.getLLMConfig(),
+                  baseUrl: trimmed,
+                });
+                getLLMService().reloadConfig();
+                setIsEditingBaseUrl(false);
+              }}
+              placeholder={`Base URL (default ${getProviderPreset(llmProvider).baseUrl})`}
+              focus
+            />
+          </Box>
         ) : (
           <Text
-            backgroundColor={
-              selectedIndex === 17 ? theme.colors.primary : undefined
-            }
             color={
-              selectedIndex === 17 ? theme.colors.background : theme.colors.text
+              selectedIndex === 17 ? theme.colors.accent : theme.colors.text
             }
             bold={selectedIndex === 17}
+            wrap="truncate-end"
           >
+            {selectedIndex === 17 ? "> " : "  "}
             Base URL:{" "}
             {llmBaseUrl
               ? llmBaseUrl.replace("https://", "").substring(0, 30)
@@ -875,321 +858,338 @@ export default function Settings() {
       </Box>
 
       {/* Downloads Enabled */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 18 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 18 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 18 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 18}
+          wrap="truncate-end"
         >
+          {selectedIndex === 18 ? "> " : "  "}
           Download Feature: {downloadsEnabled ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* Download Folder */}
-      <Box paddingX={1}>
+      <Box>
         {isEditingDownloadDirectory && selectedIndex === 19 ? (
-          <TextInput
-            value={downloadDirectory}
-            onChange={setDownloadDirectory}
-            onSubmit={value => {
-              try {
-                const normalized = ensureDownloadDirectory(value);
-                setDownloadDirectory(normalized);
-                config.setSync("downloadDirectory", normalized);
-                setIsEditingDownloadDirectory(false);
-                if (!(config.get("downloadsEnabled") ?? false)) {
+          <Box>
+            <Text
+              bold
+              color={theme.colors.accent}
+            >
+              {"> "}
+            </Text>
+            <TextInput
+              value={downloadDirectory}
+              onChange={setDownloadDirectory}
+              onSubmit={value => {
+                try {
+                  const normalized = ensureDownloadDirectory(value);
+                  setDownloadDirectory(normalized);
+                  config.setSync("downloadDirectory", normalized);
+                  setIsEditingDownloadDirectory(false);
+                  if (!(config.get("downloadsEnabled") ?? false)) {
+                    setDownloadFolderFeedback(
+                      "Saved download folder (enable Download Feature to use)",
+                    );
+                  } else {
+                    setDownloadFolderFeedback("Saved download folder");
+                  }
+                } catch (error) {
                   setDownloadFolderFeedback(
-                    "Saved download folder (enable Download Feature to use)",
+                    error instanceof Error
+                      ? error.message
+                      : "Failed to save download folder",
                   );
-                } else {
-                  setDownloadFolderFeedback("Saved download folder");
                 }
-              } catch (error) {
-                setDownloadFolderFeedback(
-                  error instanceof Error
-                    ? error.message
-                    : "Failed to save download folder",
-                );
-              }
-            }}
-            placeholder="Download directory"
-            focus
-          />
+              }}
+              placeholder="Download directory"
+              focus
+            />
+          </Box>
         ) : (
           <Text
-            backgroundColor={
-              selectedIndex === 19 ? theme.colors.primary : undefined
-            }
             color={
-              selectedIndex === 19 ? theme.colors.background : theme.colors.text
+              selectedIndex === 19 ? theme.colors.accent : theme.colors.text
             }
             bold={selectedIndex === 19}
+            wrap="truncate-end"
           >
+            {selectedIndex === 19 ? "> " : "  "}
             Download Folder: {downloadDirectory}
           </Text>
         )}
       </Box>
       {downloadFolderFeedback ? (
-        <Box paddingX={1}>
-          <Text color={theme.colors.secondary}>{downloadFolderFeedback}</Text>
+        <Box paddingLeft={4}>
+          <Text
+            color={theme.colors.secondary}
+            wrap="truncate-end"
+          >
+            {downloadFolderFeedback}
+          </Text>
         </Box>
       ) : null}
 
       {/* Download Format */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 20 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 20 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 20 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 20}
+          wrap="truncate-end"
         >
+          {selectedIndex === 20 ? "> " : "  "}
           Download Format: {downloadFormat.toUpperCase()}
         </Text>
       </Box>
 
       {/* Prefer Local Playback */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 21 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 21 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 21 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 21}
+          wrap="truncate-end"
         >
+          {selectedIndex === 21 ? "> " : "  "}
           Prefer Local Playback: {preferLocalPlayback ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* Show Network Status */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 22 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 22 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 22 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 22}
+          wrap="truncate-end"
         >
+          {selectedIndex === 22 ? "> " : "  "}
           Show Network Status: {showNetworkStatus ? "ON" : "OFF"}
         </Text>
       </Box>
 
       {/* Cookies From Browser */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 23 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 23 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 23 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 23}
+          wrap="truncate-end"
         >
+          {selectedIndex === 23 ? "> " : "  "}
           Cookies From Browser:{" "}
           {formatCookiesFromBrowserLabel(cookiesFromBrowser)}
         </Text>
       </Box>
 
       {/* Cookies File */}
-      <Box paddingX={1}>
+      <Box>
         {isEditingCookiesFile && selectedIndex === 24 ? (
-          <TextInput
-            value={cookiesFile}
-            onChange={setCookiesFile}
-            onSubmit={value => {
-              const trimmed = value.trim();
-              setCookiesFile(trimmed);
-              config.set("cookiesFile", trimmed || undefined);
-              setIsEditingCookiesFile(false);
-            }}
-            placeholder="Path to Netscape cookies.txt (optional)"
-            focus
-          />
+          <Box>
+            <Text
+              bold
+              color={theme.colors.accent}
+            >
+              {"> "}
+            </Text>
+            <TextInput
+              value={cookiesFile}
+              onChange={setCookiesFile}
+              onSubmit={value => {
+                const trimmed = value.trim();
+                setCookiesFile(trimmed);
+                config.set("cookiesFile", trimmed || undefined);
+                setIsEditingCookiesFile(false);
+              }}
+              placeholder="Path to Netscape cookies.txt (optional)"
+              focus
+            />
+          </Box>
         ) : (
           <Text
-            backgroundColor={
-              selectedIndex === 24 ? theme.colors.primary : undefined
-            }
             color={
-              selectedIndex === 24 ? theme.colors.background : theme.colors.text
+              selectedIndex === 24 ? theme.colors.accent : theme.colors.text
             }
             bold={selectedIndex === 24}
+            wrap="truncate-end"
           >
+            {selectedIndex === 24 ? "> " : "  "}
             Cookies File: {cookiesFile.trim() || "(not set)"}
           </Text>
         )}
       </Box>
 
       {/* mpv Extra Args */}
-      <Box paddingX={1}>
+      <Box>
         {isEditingMpvExtraArgs && selectedIndex === 25 ? (
-          <TextInput
-            value={mpvExtraArgs}
-            onChange={setMpvExtraArgs}
-            onSubmit={value => {
-              const trimmed = value.trim();
-              setMpvExtraArgs(trimmed);
-              config.set("mpvExtraArgs", trimmed || undefined);
-              setIsEditingMpvExtraArgs(false);
-            }}
-            placeholder="e.g. --no-config (applies on next track)"
-            focus
-          />
+          <Box>
+            <Text
+              bold
+              color={theme.colors.accent}
+            >
+              {"> "}
+            </Text>
+            <TextInput
+              value={mpvExtraArgs}
+              onChange={setMpvExtraArgs}
+              onSubmit={value => {
+                const trimmed = value.trim();
+                setMpvExtraArgs(trimmed);
+                config.set("mpvExtraArgs", trimmed || undefined);
+                setIsEditingMpvExtraArgs(false);
+              }}
+              placeholder="e.g. --no-config (applies on next track)"
+              focus
+            />
+          </Box>
         ) : (
           <Text
-            backgroundColor={
-              selectedIndex === 25 ? theme.colors.primary : undefined
-            }
             color={
-              selectedIndex === 25 ? theme.colors.background : theme.colors.text
+              selectedIndex === 25 ? theme.colors.accent : theme.colors.text
             }
             bold={selectedIndex === 25}
+            wrap="truncate-end"
           >
+            {selectedIndex === 25 ? "> " : "  "}
             mpv Extra Args: {mpvExtraArgs.trim() || "(not set)"}
           </Text>
         )}
       </Box>
 
       {/* Sleep Timer */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 26 ? theme.colors.primary : undefined
-          }
           color={
             selectedIndex === 26
-              ? theme.colors.background
+              ? theme.colors.accent
               : isActive
                 ? theme.colors.accent
                 : theme.colors.text
           }
           bold={selectedIndex === 26}
+          wrap="truncate-end"
         >
+          {selectedIndex === 26 ? "> " : "  "}
           {sleepTimerLabel}
         </Text>
       </Box>
 
       {/* Import Playlists */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 27 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 27 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 27 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 27}
+          wrap="truncate-end"
         >
+          {selectedIndex === 27 ? "> " : "  "}
           Import Playlists →
         </Text>
       </Box>
 
       {/* Export Playlists */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 28 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 28 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 28 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 28}
+          wrap="truncate-end"
         >
+          {selectedIndex === 28 ? "> " : "  "}
           Export Playlists →
         </Text>
       </Box>
 
       {/* Custom Keybindings */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 29 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 29 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 29 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 29}
+          wrap="truncate-end"
         >
+          {selectedIndex === 29 ? "> " : "  "}
           Custom Keybindings →
         </Text>
       </Box>
 
       {/* Manage Plugins */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 30 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 30 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 30 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 30}
+          wrap="truncate-end"
         >
+          {selectedIndex === 30 ? "> " : "  "}
           Manage Plugins →
         </Text>
       </Box>
 
       {/* Cache TTL */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 31 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 31 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 31 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 31}
+          wrap="truncate-end"
         >
+          {selectedIndex === 31 ? "> " : "  "}
           Cache TTL: {cacheTtlMinutes}m
         </Text>
       </Box>
 
       {/* Cache Max Entries */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 32 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 32 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 32 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 32}
+          wrap="truncate-end"
         >
+          {selectedIndex === 32 ? "> " : "  "}
           Cache Max Entries: {cacheMaxEntries}
         </Text>
       </Box>
 
       {/* Smart Playlists Refresh On Launch */}
-      <Box paddingX={1}>
+      <Box>
         <Text
-          backgroundColor={
-            selectedIndex === 33 ? theme.colors.primary : undefined
-          }
-          color={
-            selectedIndex === 33 ? theme.colors.background : theme.colors.text
-          }
+          color={selectedIndex === 33 ? theme.colors.accent : theme.colors.text}
           bold={selectedIndex === 33}
+          wrap="truncate-end"
         >
+          {selectedIndex === 33 ? "> " : "  "}
           Smart Playlists Refresh On Launch:{" "}
           {smartPlaylistsRefreshOnLaunch ? "ON" : "OFF"}
         </Text>
       </Box>
 
-      {/* Info */}
-      <Box marginTop={1}>
-        <Text color={theme.colors.dim}>
-          Arrows to navigate, Enter to select, Esc/q to go back
+      {/* Spectrum Visualizer */}
+      <Box>
+        <Text
+          color={selectedIndex === 34 ? theme.colors.accent : theme.colors.text}
+          bold={selectedIndex === 34}
+          wrap="truncate-end"
+        >
+          {selectedIndex === 34 ? "> " : "  "}
+          Spectrum Visualizer: {visualizer ? "ON" : "OFF"}
         </Text>
+      </Box>
+    </Box>
+  );
+
+  return (
+    <Box
+      flexDirection="column"
+      flexGrow={1}
+    >
+      <SectionHeader
+        title="Settings"
+        meta={`${selectedIndex + 1}/${SETTINGS_ITEMS.length}`}
+      />
+
+      <Box
+        ref={listViewportRef}
+        flexDirection="column"
+        flexGrow={1}
+        minHeight={1}
+        overflow="hidden"
+        contentOffsetY={scrollOffset}
+      >
+        {settingsRows}
       </Box>
     </Box>
   );

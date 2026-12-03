@@ -1,8 +1,6 @@
 import { Box } from "ink";
 
 import LiveStreamsList from "../live-streams/LiveStreamsList.tsx";
-import NowPlaying from "../player/NowPlaying.tsx";
-import PlayerControls from "../player/PlayerControls.tsx";
 
 export default function LiveStreamsLayout() {
   return (
@@ -10,8 +8,6 @@ export default function LiveStreamsLayout() {
       flexDirection="column"
       flexGrow={1}
     >
-      <NowPlaying />
-      <PlayerControls />
       <LiveStreamsList />
     </Box>
   );

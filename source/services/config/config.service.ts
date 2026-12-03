@@ -71,6 +71,7 @@ class ConfigService {
       downloadFormat: "mp3",
       preferLocalPlayback: true,
       showNetworkStatus: true,
+      visualizer: true,
       smartPlaylistsRefreshOnLaunch: false,
       subtitlesEnabled: false,
       webServer: {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { render } from "ink";
+import { render, type RenderOptions } from "ink";
 import meow from "meow";
 
 import App from "./app.tsx";
@@ -55,6 +55,30 @@ process.on("uncaughtException", (err: any) => {
   });
   // Don't exit; just log to keep CLI alive
 });
+
+// The interactive TUI takes over the terminal's alternate screen (like vim or
+// htop): the frame fills the window, the mouse wheel can't scroll it out of
+// view, and the shell's scrollback is restored on exit. Headless mode only
+// prints a status line, so it stays on the primary screen.
+function renderTui(flags: Flags): void {
+  const options: RenderOptions = {
+    alternateScreen: !flags.headless,
+    // Only rewrite the lines that changed. Besides cutting flicker, the
+    // spectrum visualizer depends on it: it paints its bars directly onto
+    // rows that Ink must not redraw on every frame.
+    incrementalRendering: true,
+  };
+  const app = render(<App flags={flags} />, options);
+
+  // Ink's Ctrl+C handling only unmounts the UI; background services keep the
+  // event loop alive, which would leave a blank, unresponsive terminal behind
+  // once the alternate screen is gone. End the process when the UI exits
+  // cleanly (a render error keeps the process alive, as before).
+  void app.waitUntilExit().then(
+    () => process.exit(0),
+    () => {},
+  );
+}
 
 const isStandalone =
   (process as unknown as { isStandaloneExecutable?: boolean })
@@ -1324,7 +1348,7 @@ Examples:
             });
           } else {
             // Also render the CLI UI
-            render(<App flags={flags} />);
+            renderTui(flags);
           }
         } catch (error) {
           console.error(
@@ -1367,7 +1391,7 @@ Examples:
         }
 
         // Render the app
-        render(<App flags={flags} />);
+        renderTui(flags);
       })();
     }
   }

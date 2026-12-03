@@ -12,7 +12,6 @@ import { useKeyBinding } from "../../hooks/useKeyboard.ts";
 import { useKeyboardBlocker } from "../../hooks/useKeyboardBlocker.tsx";
 // Search view layout
 import { useNavigation } from "../../hooks/useNavigation.ts";
-import { usePlayer } from "../../hooks/usePlayer.ts";
 import { useTheme } from "../../hooks/useTheme.ts";
 import { useYouTubeMusic } from "../../hooks/useYouTubeMusic.ts";
 import { getConfigService } from "../../services/config/config.service.ts";
@@ -22,12 +21,12 @@ import type {
   SearchResult,
 } from "../../types/youtube-music.types.ts";
 import { VIEW } from "../../utils/constants.ts";
-import { ICONS } from "../../utils/icons.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
-import { formatNetworkStatusParentheses } from "../../utils/network-status-label.ts";
+import { formatNetworkStatusLabel } from "../../utils/network-status-label.ts";
 import { applySearchFilters } from "../../utils/search-filters.ts";
 import SearchBar from "../search/SearchBar.tsx";
 import SearchResults from "../search/SearchResults.tsx";
+import SectionHeader from "../shell/SectionHeader.tsx";
 
 type FilterField = "artist" | "album" | "year";
 
@@ -47,7 +46,6 @@ const DURATION_ORDER: SearchDurationFilter[] = [
 function SearchLayout() {
   const { theme } = useTheme();
   const { state: navState, dispatch } = useNavigation();
-  const { state: playerState } = usePlayer();
   const { isLoading, error, search } = useYouTubeMusic();
   const [rawResults, setRawResults] = useState<SearchResult[]>([]);
   const filteredResults = useMemo(
@@ -299,35 +297,14 @@ function SearchLayout() {
 
   return (
     <Box flexDirection="column">
-      {/* Now Playing indicator */}
-      {playerState.currentTrack && (
-        <Box>
-          <Text color={theme.colors.dim}>
-            {playerState.isPlaying ? `${ICONS.PLAY} ` : `${ICONS.PAUSE} `}
-          </Text>
-          <Text
-            color={theme.colors.primary}
-            bold
-          >
-            {playerState.currentTrack.title}
-          </Text>
-          {playerState.currentTrack.artists &&
-            playerState.currentTrack.artists.length > 0 && (
-              <Text color={theme.colors.secondary}>
-                {" • "}
-                {playerState.currentTrack.artists.map(a => a.name).join(", ")}
-              </Text>
-            )}
-        </Box>
-      )}
-
-      <Text color={theme.colors.dim}>
-        Limit: {navState.searchLimit}{" "}
-        {showNetworkStatus
-          ? `${formatNetworkStatusParentheses(getOfflineState().isOffline)} `
-          : ""}
-        (Use ] / [ to adjust)
-      </Text>
+      <SectionHeader
+        title="Search"
+        meta={`limit ${navState.searchLimit}${
+          showNetworkStatus
+            ? ` · ${formatNetworkStatusLabel(getOfflineState().isOffline)}`
+            : ""
+        }`}
+      />
 
       <SearchBar
         isActive={!editingFilter && isTyping && !isSearching}
@@ -362,11 +339,14 @@ function SearchLayout() {
           </Text>
         </Box>
       ) : (
-        <Box marginY={1}>
-          <Text color={theme.colors.dim}>
-            Filters: Artist={artistFilterLabel}, Album={albumFilterLabel}, Year=
-            {yearFilterLabel}, Duration={durationFilterLabel} (Ctrl+A Artist,
-            Ctrl+L Album, Ctrl+Y Year, Ctrl+D Duration)
+        <Box marginBottom={1}>
+          <Text
+            color={theme.colors.dim}
+            wrap="truncate-end"
+          >
+            {"  "}Filter Artist [{artistFilterLabel}] Ctrl+A · Album [
+            {albumFilterLabel}] Ctrl+L · Year [{yearFilterLabel}] Ctrl+Y ·
+            Duration [{durationFilterLabel}] Ctrl+D
           </Text>
         </Box>
       )}
@@ -400,11 +380,15 @@ function SearchLayout() {
       {actionMessage && (
         <Text color={theme.colors.accent}>{actionMessage}</Text>
       )}
-      <Text color={theme.colors.dim}>
-        {isTyping
-          ? "Type to search, Enter to start, Esc back"
-          : `Arrows navigate, Enter play, W queue, Y play next, M mix, Shift+D download, ]/[ results (${navState.searchLimit}), H history, Esc type`}
-      </Text>
+      {!isTyping && (
+        <Text
+          color={theme.colors.dim}
+          wrap="truncate-end"
+        >
+          {"  "}Enter play · w queue · y play next · m mix · Shift+D download ·
+          ] [ more/fewer · Shift+H history · Esc edit search
+        </Text>
+      )}
     </Box>
   );
 }

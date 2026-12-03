@@ -19,17 +19,20 @@ import { VIEW } from "../../utils/constants.ts";
 import { resolveKeybinding } from "../../utils/keybinding-resolver.ts";
 import AIChatView from "../ai/AIChatView.tsx";
 import LoginView from "../auth/LoginView.tsx";
-import Help from "../common/Help.tsx";
-import ShortcutsBar from "../common/ShortcutsBar.tsx";
+import BrowseView from "../browse/BrowseView.tsx";
 import ConfigLayout from "../config/ConfigLayout.tsx";
 import KeybindingsLayout from "../config/KeybindingsLayout.tsx";
 import ExportLayout from "../export/ExportLayout.tsx";
 import ImportLayout from "../import/ImportLayout.tsx";
+import KeysView from "../keys/KeysView.tsx";
 import Suggestions from "../player/Suggestions.tsx";
 import PlaylistList from "../playlist/PlaylistList.tsx";
 import SmartPlaylistList from "../playlist/SmartPlaylistList.tsx";
+import QueueView from "../queue/QueueView.tsx";
 import SearchHistory from "../search/SearchHistory.tsx";
 import Settings from "../settings/Settings.tsx";
+import AppShell from "../shell/AppShell.tsx";
+import GlobalKeys from "../shell/GlobalKeys.tsx";
 import StatsDashboard from "../stats/StatsDashboard.tsx";
 import AccountLibraryLayout from "./AccountLibraryLayout.tsx";
 import AIPlaylistLayout from "./AIPlaylistLayout.tsx";
@@ -37,14 +40,12 @@ import ExploreLayout from "./ExploreLayout.tsx";
 import FavoritesLayout from "./FavoritesLayout.tsx";
 import GenresLayout from "./GenresLayout.tsx";
 import HistoryLayout from "./HistoryLayout.tsx";
-import HomeLayout from "./HomeLayout.tsx";
 import LiveStreamsLayout from "./LiveStreamsLayout.tsx";
 import LyricsLayout from "./LyricsLayout.tsx";
 import MiniPlayerLayout from "./MiniPlayerLayout.tsx";
 import MoodRadioLayout from "./MoodRadioLayout.tsx";
 import NewReleasesLayout from "./NewReleasesLayout.tsx";
 import OfflineLayout from "./OfflineLayout.tsx";
-import PlayerLayout from "./PlayerLayout.tsx";
 import PluginsLayout from "./PluginsLayout.tsx";
 import RadioStreamsLayout from "./RadioStreamsLayout.tsx";
 import SearchLayout from "./SearchLayout.tsx";
@@ -99,13 +100,20 @@ function MainLayout() {
   }, [dispatch, navState.currentView]);
 
   const handleQuit = useCallback(() => {
-    // From player view, quit the app
-    if (navState.currentView === VIEW.PLAYER) {
+    // q backs out one screen at a time and quits from the first one.
+    if (navState.history.length === 0) {
       process.exit(0);
     }
-    // From other views, go back
     dispatch({ category: "GO_BACK" });
-  }, [navState.currentView, dispatch]);
+  }, [navState.history.length, dispatch]);
+
+  const goToQueue = useCallback(() => {
+    dispatch({ category: "NAVIGATE", view: VIEW.PLAYER });
+  }, [dispatch]);
+
+  const goToFavorites = useCallback(() => {
+    dispatch({ category: "NAVIGATE", view: VIEW.FAVORITES });
+  }, [dispatch]);
 
   const goToLyrics = useCallback(() => {
     dispatch({ category: "NAVIGATE", view: VIEW.LYRICS });
@@ -244,6 +252,12 @@ function MainLayout() {
     goToSearch,
   );
   useKeyBinding(resolveKeybinding("PLAYLISTS"), goToPlaylists);
+  // Number keys jump between the main screens.
+  useKeyBinding(["1"], goToQueue);
+  useKeyBinding(["2"], goToHome);
+  useKeyBinding(["3"], goToSearch);
+  useKeyBinding(["4"], goToFavorites);
+  useKeyBinding(["5"], goToPlaylists);
   useKeyBinding(resolveKeybinding("PLUGINS"), goToPlugins);
   useKeyBinding(resolveKeybinding("SUGGESTIONS"), goToSuggestions);
   useKeyBinding(resolveKeybinding("HISTORY"), goToHistory);
@@ -293,10 +307,10 @@ function MainLayout() {
 
     switch (navState.currentView) {
       case "player":
-        return <PlayerLayout key="player" />;
+        return <QueueView key="player" />;
 
       case "home":
-        return <HomeLayout key="home" />;
+        return <BrowseView key="home" />;
 
       case "search":
         return <SearchLayout key="search" />;
@@ -363,7 +377,7 @@ function MainLayout() {
         return <ExportLayout key="export_playlists" />;
 
       case "help":
-        return <Help key="help" />;
+        return <KeysView key="help" />;
 
       case "ai_chat":
         return <AIChatView key="ai_chat" />;
@@ -393,22 +407,31 @@ function MainLayout() {
         return <OfflineLayout key="offline" />;
 
       default:
-        return <PlayerLayout key="player-default" />;
+        return <QueueView key="player-default" />;
     }
   }, [navState.currentView, navState.playerMode, dispatch]);
 
-  return (
-    <Box
-      flexDirection="column"
-      paddingX={getPadding()}
-      borderStyle="single"
-      borderColor={theme.colors.primary}
-    >
-      {currentView}
+  // Mini mode is just the compact player bar; everything else lives inside
+  // the full-screen shell (deck on top, key hints at the bottom).
+  if (navState.playerMode === "mini") {
+    return (
+      <Box
+        flexDirection="column"
+        paddingX={getPadding()}
+        borderStyle="single"
+        borderColor={theme.colors.primary}
+      >
+        <GlobalKeys />
+        {currentView}
+      </Box>
+    );
+  }
 
-      {/* Shortcuts bar at bottom - shows context-relevant shortcuts */}
-      <ShortcutsBar />
-    </Box>
+  return (
+    <>
+      <GlobalKeys />
+      <AppShell view={navState.currentView}>{currentView}</AppShell>
+    </>
   );
 }
 

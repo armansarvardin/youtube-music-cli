@@ -67,51 +67,46 @@ function SearchBar({ onInput, isActive = true, tabEnabled = true }: Props) {
   useKeyboardBlocker(isActive);
 
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="single"
-      borderColor={theme.colors.secondary}
-      paddingX={1}
-    >
-      {/* Search Type Toggle */}
+    <Box flexDirection="column">
       <Box>
-        <Text color={theme.colors.dim}>Type: </Text>
-        {searchTypes.map((type, index) => (
-          <Text
-            key={type}
-            color={
-              navState.searchType === type
-                ? theme.colors.primary
-                : theme.colors.dim
-            }
-            bold={navState.searchType === type}
-          >
-            {type}
-            {index < searchTypes.length - 1 && " "}
-          </Text>
-        ))}
-        <Text color={theme.colors.dim}> (Tab to switch)</Text>
-      </Box>
-
-      {/* Input - using ink-text-input */}
-      {isActive && (
-        <Box>
-          <Text color={theme.colors.primary}>Search: </Text>
+        <Text
+          bold
+          color={theme.colors.accent}
+        >
+          {isActive ? "> " : "  "}
+        </Text>
+        <Text bold>Find </Text>
+        {isActive ? (
           <TextInput
             value={input}
             onChange={setInput}
             onSubmit={handleSubmit}
-            placeholder="Type to search..."
+            placeholder="type and press Enter"
             focus={isActive}
           />
-        </Box>
-      )}
-      {!isActive && (
-        <Box>
-          <Text color={theme.colors.primary}>Search: </Text>
-          <Text color={theme.colors.dim}>{input || "Type to search..."}</Text>
-        </Box>
-      )}
+        ) : (
+          <Text color={input ? undefined : theme.colors.dim}>
+            {input || "type and press Enter"}
+          </Text>
+        )}
+      </Box>
+      <Box>
+        <Text color={theme.colors.dim}>{"  "}Type </Text>
+        {searchTypes.map(type => (
+          <Text
+            key={type}
+            color={
+              navState.searchType === type
+                ? theme.colors.accent
+                : theme.colors.dim
+            }
+            bold={navState.searchType === type}
+          >
+            {navState.searchType === type ? `[${type}]` : ` ${type} `}
+          </Text>
+        ))}
+        <Text color={theme.colors.dim}> Tab</Text>
+      </Box>
     </Box>
   );
 }
